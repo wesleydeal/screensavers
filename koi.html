@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title></title>
 <style>
+  @import url("https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap");
+
   html, body {
     margin: 0;
     width: 100%;
@@ -20,15 +22,67 @@
     image-rendering: pixelated;
     image-rendering: crisp-edges;
   }
+
+  .controls {
+    position: fixed;
+    right: 12px;
+    bottom: 12px;
+    z-index: 2;
+    display: grid;
+    gap: 8px;
+    min-width: 150px;
+    padding: 10px 12px;
+    color: #b8d7cf;
+    background: rgba(4, 19, 29, .62);
+    border: 1px solid rgba(111, 178, 169, .22);
+    box-shadow: 0 6px 0 rgba(0, 0, 0, .18);
+    font: 13px/1.1 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    opacity: 0;
+    transform: translateY(4px);
+    transition: opacity .18s linear, transform .18s linear;
+    pointer-events: none;
+  }
+
+  .controls.visible {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+
+  .controls label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    user-select: none;
+  }
+
+  .controls input[type="range"] {
+    width: 78px;
+    accent-color: #6fb2a9;
+  }
+
+  .controls input[type="checkbox"] {
+    accent-color: #6fb2a9;
+  }
 </style>
 </head>
 <body>
 <canvas id="pond"></canvas>
+<div id="controls" class="controls" aria-label="screensaver controls">
+  <label>auto-feed <input id="autoFeed" type="checkbox" checked></label>
+  <label>clock <input id="clockToggle" type="checkbox"></label>
+  <label>lily pads <input id="padSlider" type="range" min="0" max="2" step="0.1" value="1"></label>
+</div>
 <script>
 (() => {
   "use strict";
 
   const canvas = document.getElementById("pond");
+  const controls = document.getElementById("controls");
+  const autoFeedInput = document.getElementById("autoFeed");
+  const clockInput = document.getElementById("clockToggle");
+  const padSlider = document.getElementById("padSlider");
   const ctx = canvas.getContext("2d", { alpha: false });
   const pond = document.createElement("canvas");
   const pctx = pond.getContext("2d", { alpha: false });
@@ -76,6 +130,8 @@
   let nextSchool = 0;
   let schoolUntil = 0;
   let feedBatch = 0;
+  let controlsTimer = 0;
+  let clockSpot = null;
   let cols = 0;
   let rows = 0;
   let field = new Float32Array(0);
@@ -92,6 +148,11 @@
   const waves = [];
   const pellets = [];
   const pops = [];
+  const settings = {
+    autoFeed: true,
+    clock: false,
+    padScale: 1
+  };
 
   const rand = (a, b) => a + Math.random() * (b - a);
   const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
@@ -122,6 +183,7 @@
     cols = Math.ceil(W / CELL) + 2;
     rows = Math.ceil(H / CELL) + 2;
     field = new Float32Array(cols * rows);
+    clockSpot = null;
   }
 
   function addWave(x, y, amp, span, decay) {
@@ -325,9 +387,35 @@
     return Math.max(p.rx, p.ry) + 14;
   }
 
+  function findClockSpot() {
+    const spots = [
+      { x: W - 48, y: 28 },
+      { x: 48, y: 28 },
+      { x: W - 48, y: H - 30 },
+      { x: 48, y: H - 30 },
+      { x: W * 0.5, y: 28 },
+      { x: W * 0.5, y: H - 30 }
+    ];
+    let best = spots[0];
+    let bestScore = -Infinity;
+    for (const s of spots) {
+      let score = Math.min(s.x, W - s.x) * 0.2 + Math.min(s.y, H - s.y) * 0.2;
+      for (const p of pads) {
+        const dx = s.x - p.x;
+        const dy = s.y - p.y;
+        score += Math.sqrt(dx * dx + dy * dy) - padRadius(p) * 1.8;
+      }
+      if (score > bestScore) {
+        best = s;
+        bestScore = score;
+      }
+    }
+    return { x: best.x, y: best.y, vx: 0, vy: 0, bob: rand(0, Math.PI * 2) };
+  }
+
   function buildPads() {
     pads.length = 0;
-    const target = Math.max(7, Math.floor(W * H / 9200));
+    const target = Math.max(0, Math.floor(Math.max(7, W * H / 9200) * settings.padScale));
     let attempts = 0;
     while (pads.length < target && attempts++ < target * 80) {
       const r = rand(18, 38);
@@ -364,6 +452,7 @@
       }
       if (ok) pads.push(p);
     }
+    clockSpot = null;
   }
 
   function scheduleFeed(now) {
@@ -409,7 +498,8 @@
   function update(dt, now) {
     t += dt;
     updatePopulation(now);
-    if (now >= nextFeed) dropFeed(now);
+    if (settings.autoFeed && now >= nextFeed) dropFeed(now);
+    if (!settings.autoFeed) nextFeed = now + 10000;
 
     for (const w of waves) w.age += dt;
     for (let i = waves.length - 1; i >= 0; i--) {
@@ -597,6 +687,18 @@
           p.vy += dy / d * push;
         }
       }
+      if (settings.clock && clockSpot) {
+        const dx = clockSpot.x - k.x;
+        const dy = clockSpot.y - k.y;
+        const d2 = dx * dx + dy * dy;
+        const r = k.len * 0.7 + 34;
+        if (d2 > 1 && d2 < r * r) {
+          const d = Math.sqrt(d2);
+          const push = (1 - d / r) * k.vel * dt * 0.010;
+          clockSpot.vx += dx / d * push;
+          clockSpot.vy += dy / d * push;
+        }
+      }
 
       const margin = k.len * 1.7;
       if (k.x < -margin || k.x > W + margin || k.y < -margin || k.y > H + margin) {
@@ -646,6 +748,14 @@
       p.vy *= Math.pow(0.90, dt * 60);
       p.x = clamp(p.x, p.rx + 4, W - p.rx - 4);
       p.y = clamp(p.y, p.ry + 4, H - p.ry - 4);
+    }
+    if (settings.clock && clockSpot) {
+      clockSpot.x += clockSpot.vx;
+      clockSpot.y += clockSpot.vy;
+      clockSpot.vx *= Math.pow(0.91, dt * 60);
+      clockSpot.vy *= Math.pow(0.91, dt * 60);
+      clockSpot.x = clamp(clockSpot.x, 32, W - 32);
+      clockSpot.y = clamp(clockSpot.y, 18, H - 18);
     }
   }
 
@@ -721,6 +831,25 @@
       pctx.fillStyle = PAL.flower2;
       pctx.fillRect(-2, -2, 4, 4);
     }
+    pctx.restore();
+  }
+
+  function drawClock() {
+    if (!settings.clock) return;
+    if (!clockSpot) clockSpot = findClockSpot();
+    const date = new Date();
+    const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    pctx.save();
+    pctx.font = '20px "Instrument Serif", Georgia, serif';
+    pctx.textAlign = "center";
+    pctx.textBaseline = "middle";
+    pctx.lineWidth = 1;
+    pctx.strokeStyle = PAL.water[0];
+    pctx.fillStyle = "rgba(173, 218, 209, .84)";
+    const x = Math.round(clockSpot.x);
+    const y = Math.round(clockSpot.y + Math.sin(t * 0.9 + clockSpot.bob) * 0.7);
+    pctx.strokeText(time, x, y);
+    pctx.fillText(time, x, y);
     pctx.restore();
   }
 
@@ -813,6 +942,7 @@
     for (const k of fishDraw) drawFish(k);
     drawWaterVeil();
     for (const p of pads) drawPad(p);
+    drawClock();
     for (const p of pellets) drawPellet(p);
     for (const p of pops) drawPop(p);
 
@@ -842,6 +972,35 @@
     resize();
     buildPads();
   });
+
+  function showControls() {
+    controls.classList.add("visible");
+    clearTimeout(controlsTimer);
+    controlsTimer = setTimeout(() => controls.classList.remove("visible"), 1000);
+  }
+
+  addEventListener("mousemove", showControls);
+  addEventListener("mouseleave", () => {
+    clearTimeout(controlsTimer);
+    controls.classList.remove("visible");
+  });
+
+  autoFeedInput.addEventListener("change", () => {
+    settings.autoFeed = autoFeedInput.checked;
+    if (settings.autoFeed) scheduleFeed(performance.now());
+  });
+
+  clockInput.addEventListener("change", () => {
+    settings.clock = clockInput.checked;
+    clockSpot = null;
+  });
+
+  padSlider.addEventListener("input", () => {
+    settings.padScale = Number(padSlider.value);
+    buildPads();
+  });
+
+  controls.addEventListener("pointerdown", (event) => event.stopPropagation());
 
   canvas.addEventListener("pointerdown", (event) => {
     const rect = canvas.getBoundingClientRect();
