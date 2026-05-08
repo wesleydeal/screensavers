@@ -783,10 +783,13 @@
     pctx.fillStyle = "rgba(4, 19, 29, .22)";
     pctx.fillRect(Math.round(-L * 0.30), Math.round(Wd * 0.48), Math.round(L * 0.42), 2);
     pctx.fillStyle = PAL.black;
-    pctx.fillRect(Math.round(L * 0.39), Math.round(-Wd * 0.29), 3, 3);
-    pctx.fillRect(Math.round(L * 0.39), Math.round(Wd * 0.14), 3, 3);
+    pctx.fillRect(Math.round(L * 0.39), Math.round(-Wd * 0.32), 3, 3);
+    pctx.fillRect(Math.round(L * 0.39), Math.round(Wd * 0.17), 3, 3);
     pctx.fillStyle = s.spot2;
-    pctx.fillRect(Math.round(L * 0.48), Math.round(-Wd * 0.08), 3, 5);
+    {
+      const [mx, my] = pt(0.51, -0.02);
+      pctx.fillRect(Math.round(mx), Math.round(my - Wd * 0.14), 3, 5);
+    }
 
     pctx.restore();
   }
