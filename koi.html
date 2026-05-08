@@ -244,6 +244,10 @@
     let a = rand(0, Math.PI * 2);
     let goalX = rand(30, W - 30);
     let goalY = rand(25, H - 25);
+    let roamMode = Math.random() < 0.24 ? "mill" : "cross";
+    let millX = x;
+    let millY = y;
+    let millA = rand(0, Math.PI * 2);
     if (fromEdge) {
       const m = len * 1.2;
       if (side === 0) { x = -m; y = rand(20, H - 20); goalX = W + m; goalY = rand(20, H - 20); }
@@ -251,6 +255,9 @@
       if (side === 2) { x = rand(20, W - 20); y = -m; goalX = rand(20, W - 20); goalY = H + m; }
       if (side === 3) { x = rand(20, W - 20); y = H + m; goalX = rand(20, W - 20); goalY = -m; }
       a = Math.atan2(goalY - y, goalX - x) + rand(-0.22, 0.22);
+      roamMode = "cross";
+      millX = clamp(x, 30, W - 30);
+      millY = clamp(y, 25, H - 25);
     }
 
     const depth = clamp((66 - len) / 18 + rand(-0.12, 0.18), 0, 1);
@@ -267,6 +274,10 @@
       goalX,
       goalY,
       goalClock: rand(5, 16),
+      roamMode,
+      millX,
+      millY,
+      millA,
       turnBias: rand(-0.18, 0.18),
       len,
       depth,
@@ -375,7 +386,7 @@
 
   function dropFeedAt(cx, cy, now) {
     feedBatch++;
-    const count = Math.floor(rand(10, 19));
+    const count = Math.floor(rand(5, 10));
     for (let i = 0; i < count; i++) {
       const a = rand(0, Math.PI * 2);
       const d = rand(0, 18);
@@ -420,9 +431,24 @@
       const gdy = k.goalY - k.y;
       if (k.goalClock < 0 || gdx * gdx + gdy * gdy < k.len * k.len) {
         const margin = k.len * 1.2;
-        k.goalX = rand(-margin, W + margin);
-        k.goalY = rand(-margin, H + margin);
-        k.goalClock = rand(8, 22);
+        k.roamMode = Math.random() < 0.28 ? "mill" : "cross";
+        if (k.roamMode === "mill") {
+          k.millX = clamp(k.x + rand(-65, 65), 35, W - 35);
+          k.millY = clamp(k.y + rand(-45, 45), 30, H - 30);
+          k.millA = Math.atan2(k.y - k.millY, k.x - k.millX) + rand(-0.6, 0.6);
+          k.goalClock = rand(5, 12);
+        } else {
+          k.goalX = rand(-margin, W + margin);
+          k.goalY = rand(-margin, H + margin);
+          k.goalClock = rand(8, 22);
+        }
+      }
+
+      if (k.roamMode === "mill") {
+        const radius = k.len * 1.1;
+        k.millA += dt * (0.55 + k.vel * 0.006);
+        k.goalX = k.millX + Math.cos(k.millA) * radius;
+        k.goalY = k.millY + Math.sin(k.millA) * radius * 0.75;
       }
 
       let target = Math.atan2(k.goalY - k.y, k.goalX - k.x) + Math.sin(t * 0.35 + k.phase) * 0.18 + k.turnBias * 0.35;
@@ -757,10 +783,10 @@
     pctx.fillStyle = "rgba(4, 19, 29, .22)";
     pctx.fillRect(Math.round(-L * 0.30), Math.round(Wd * 0.48), Math.round(L * 0.42), 2);
     pctx.fillStyle = PAL.black;
-    pctx.fillRect(Math.round(L * 0.40), Math.round(-Wd * 0.23), 3, 3);
-    pctx.fillRect(Math.round(L * 0.40), Math.round(Wd * 0.08), 3, 3);
+    pctx.fillRect(Math.round(L * 0.39), Math.round(-Wd * 0.29), 3, 3);
+    pctx.fillRect(Math.round(L * 0.39), Math.round(Wd * 0.14), 3, 3);
     pctx.fillStyle = s.spot2;
-    pctx.fillRect(Math.round(L * 0.47), Math.round(-Wd * 0.05), 4, 3);
+    pctx.fillRect(Math.round(L * 0.46), Math.round(-Wd * 0.03), 6, 2);
 
     pctx.restore();
   }
