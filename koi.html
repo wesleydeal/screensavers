@@ -65,6 +65,13 @@
   .controls input[type="checkbox"] {
     accent-color: #6fb2a9;
   }
+
+  .subcontrols {
+    display: grid;
+    gap: 7px;
+    padding-left: 10px;
+    border-left: 1px solid rgba(111, 178, 169, .20);
+  }
 </style>
 </head>
 <body>
@@ -72,6 +79,12 @@
 <div id="controls" class="controls" aria-label="screensaver controls">
   <label>auto-feed <input id="autoFeed" type="checkbox" checked></label>
   <label>clock <input id="clockToggle" type="checkbox"></label>
+  <div class="subcontrols" aria-label="clock options">
+    <label>scale <input id="clockScale" type="range" min="0.7" max="1.8" step="0.1" value="1"></label>
+    <label>seconds <input id="clockSeconds" type="checkbox"></label>
+    <label>24h <input id="clock24" type="checkbox"></label>
+    <label>date <input id="clockDate" type="checkbox"></label>
+  </div>
   <label>lily pads <input id="padSlider" type="range" min="0" max="2" step="0.1" value="1"></label>
 </div>
 <script>
@@ -82,6 +95,10 @@
   const controls = document.getElementById("controls");
   const autoFeedInput = document.getElementById("autoFeed");
   const clockInput = document.getElementById("clockToggle");
+  const clockScaleInput = document.getElementById("clockScale");
+  const clockSecondsInput = document.getElementById("clockSeconds");
+  const clock24Input = document.getElementById("clock24");
+  const clockDateInput = document.getElementById("clockDate");
   const padSlider = document.getElementById("padSlider");
   const ctx = canvas.getContext("2d", { alpha: false });
   const pond = document.createElement("canvas");
@@ -151,6 +168,10 @@
   const settings = {
     autoFeed: true,
     clock: false,
+    clockScale: 1,
+    clockSeconds: false,
+    clock24: false,
+    clockDate: false,
     padScale: 1
   };
 
@@ -838,9 +859,20 @@
     if (!settings.clock) return;
     if (!clockSpot) clockSpot = findClockSpot();
     const date = new Date();
-    const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const time = date.toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: settings.clockSeconds ? "2-digit" : undefined,
+      hour12: settings.clock24 ? false : undefined
+    });
+    const yyyy = date.getFullYear();
+    const mm = String(date.getMonth() + 1).padStart(2, "0");
+    const dd = String(date.getDate()).padStart(2, "0");
+    const dateText = `${yyyy}-${mm}-${dd}`;
+    const size = Math.round(20 * settings.clockScale);
+    const dateSize = Math.max(9, Math.round(size * 0.52));
+    const gap = Math.max(8, Math.round(size * 0.55));
     pctx.save();
-    pctx.font = '20px "Instrument Serif", Georgia, serif';
     pctx.textAlign = "center";
     pctx.textBaseline = "middle";
     pctx.lineWidth = 1;
@@ -848,8 +880,14 @@
     pctx.fillStyle = "rgba(173, 218, 209, .84)";
     const x = Math.round(clockSpot.x);
     const y = Math.round(clockSpot.y + Math.sin(t * 0.9 + clockSpot.bob) * 0.7);
+    pctx.font = `${size}px "Instrument Serif", Georgia, serif`;
     pctx.strokeText(time, x, y);
     pctx.fillText(time, x, y);
+    if (settings.clockDate) {
+      pctx.font = `${dateSize}px "Instrument Serif", Georgia, serif`;
+      pctx.strokeText(dateText, x, y + gap);
+      pctx.fillText(dateText, x, y + gap);
+    }
     pctx.restore();
   }
 
@@ -992,6 +1030,24 @@
 
   clockInput.addEventListener("change", () => {
     settings.clock = clockInput.checked;
+    clockSpot = null;
+  });
+
+  clockScaleInput.addEventListener("input", () => {
+    settings.clockScale = Number(clockScaleInput.value);
+    clockSpot = null;
+  });
+
+  clockSecondsInput.addEventListener("change", () => {
+    settings.clockSeconds = clockSecondsInput.checked;
+  });
+
+  clock24Input.addEventListener("change", () => {
+    settings.clock24 = clock24Input.checked;
+  });
+
+  clockDateInput.addEventListener("change", () => {
+    settings.clockDate = clockDateInput.checked;
     clockSpot = null;
   });
 
