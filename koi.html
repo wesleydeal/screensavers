@@ -1,0 +1,806 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title></title>
+<style>
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #061923;
+  }
+
+  canvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+</style>
+</head>
+<body>
+<canvas id="pond"></canvas>
+<script>
+(() => {
+  "use strict";
+
+  const canvas = document.getElementById("pond");
+  const ctx = canvas.getContext("2d", { alpha: false });
+  const pond = document.createElement("canvas");
+  const pctx = pond.getContext("2d", { alpha: false });
+
+  const PAL = {
+    water: ["#061923", "#08212e", "#0a2b3a", "#0f3c4c", "#165467", "#247076", "#6fb2a9"],
+    foam: "#d4efe6",
+    dark: "#04131d",
+    rim: "#173a2e",
+    leaf0: "#1b4730",
+    leaf1: "#276239",
+    leaf2: "#4d7f39",
+    leaf3: "#8aa45b",
+    leafBlue: "#344e82",
+    flower: "#e6a7b1",
+    flower2: "#ffe0c0",
+    white: "#f6ead8",
+    pearl: "#ddd7e5",
+    cream: "#e5c483",
+    orange: "#dd6b2b",
+    orange2: "#b74320",
+    red: "#8f2823",
+    black: "#191822",
+    pellet: "#b98237",
+    pelletHi: "#e0b15d"
+  };
+
+  const BASE_W = 320;
+  const BASE_H = 180;
+  const CELL = 2;
+  const DITHER = [
+    0.00, 0.50, 0.13, 0.63,
+    0.75, 0.25, 0.88, 0.38,
+    0.19, 0.69, 0.06, 0.56,
+    0.94, 0.44, 0.81, 0.31
+  ];
+  let W = BASE_W;
+  let H = BASE_H;
+  let scale = 4;
+  let t = 0;
+  let last = performance.now();
+  let nextFeed = 0;
+  let nextPopulation = 0;
+  let targetFish = 5;
+  let nextSchool = 0;
+  let schoolUntil = 0;
+  let cols = 0;
+  let rows = 0;
+  let field = new Float32Array(0);
+  let wt1 = 0;
+  let wt2 = 0;
+  let wt3 = 0;
+  let wt4 = 0;
+  let wt5 = 0;
+  let wt6 = 0;
+
+  const fish = [];
+  const fishDraw = [];
+  const pads = [];
+  const waves = [];
+  const pellets = [];
+  const pops = [];
+
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+
+  function mixHex(a, b, t) {
+    const av = parseInt(a.slice(1), 16);
+    const bv = parseInt(b.slice(1), 16);
+    const ar = av >> 16;
+    const ag = av >> 8 & 255;
+    const ab = av & 255;
+    const br = bv >> 16;
+    const bg = bv >> 8 & 255;
+    const bb = bv & 255;
+    const r = Math.round(ar + (br - ar) * t);
+    const g = Math.round(ag + (bg - ag) * t);
+    const bl = Math.round(ab + (bb - ab) * t);
+    return `rgb(${r},${g},${bl})`;
+  }
+
+  function resize() {
+    scale = Math.max(3, Math.floor(Math.min(innerWidth / BASE_W, innerHeight / BASE_H)));
+    W = Math.ceil(innerWidth / scale);
+    H = Math.ceil(innerHeight / scale);
+    canvas.width = Math.ceil(innerWidth);
+    canvas.height = Math.ceil(innerHeight);
+    pond.width = W;
+    pond.height = H;
+    cols = Math.ceil(W / CELL) + 2;
+    rows = Math.ceil(H / CELL) + 2;
+    field = new Float32Array(cols * rows);
+  }
+
+  function addWave(x, y, amp, span, decay) {
+    waves.push({ x, y, age: 0, amp, span, decay, phase: rand(0, Math.PI * 2) });
+    if (waves.length > 56) waves.shift();
+  }
+
+  function waveAt(x, y) {
+    const low =
+      Math.sin(x * 0.020 + wt1) * 0.46 +
+      Math.cos(y * 0.025 - wt2) * 0.38 +
+      Math.sin((x - y) * 0.014 + wt3) * 0.28;
+    const high =
+      Math.sin(x * 0.28 + y * 0.10 + wt4) * 0.28 +
+      Math.cos(y * 0.25 - x * 0.08 - wt5) * 0.23 +
+      Math.sin((x + y) * 0.36 + wt6) * 0.13;
+
+    let h = low + high;
+    for (const w of waves) {
+      const dx = x - w.x;
+      const dy = (y - w.y) * 1.55;
+      const ring = w.age * (18 + w.span * 3);
+      const band = w.span * 5.5;
+      const d2 = dx * dx + dy * dy;
+      const inner = Math.max(0, ring - band);
+      const outer = ring + band;
+      if (d2 < inner * inner || d2 > outer * outer) continue;
+      const d = Math.sqrt(d2);
+      const life = Math.max(0, 1 - w.age * w.decay);
+      const fall = Math.exp(-Math.abs(d - ring) / w.span) * life * life;
+      h += Math.sin((d - ring) * 0.82 + w.phase) * fall * w.amp;
+    }
+    return h;
+  }
+
+  function prepareWaterField() {
+    wt1 = t * 0.46;
+    wt2 = t * 0.39;
+    wt3 = t * 0.24;
+    wt4 = t * 2.9;
+    wt5 = t * 2.35;
+    wt6 = t * 3.3;
+    let i = 0;
+    for (let gy = 0; gy < rows; gy++) {
+      const y = gy * CELL;
+      for (let gx = 0; gx < cols; gx++) field[i++] = waveAt(gx * CELL, y);
+    }
+  }
+
+  function fieldAt(gx, gy) {
+    return field[clamp(gy, 0, rows - 1) * cols + clamp(gx, 0, cols - 1)];
+  }
+
+  function drawWater() {
+    prepareWaterField();
+    pctx.fillStyle = PAL.water[1];
+    pctx.fillRect(0, 0, W, H);
+
+    for (let gy = 0, y = 0; y < H; gy++, y += CELL) {
+      for (let gx = 0, x = 0; x < W; gx++, x += CELL) {
+        const h = fieldAt(gx, gy);
+        const sx = fieldAt(gx + 1, gy) - h;
+        const sy = fieldAt(gx, gy + 1) - h;
+        const dither = DITHER[((x >> 1) & 3) + (((y >> 1) & 3) << 2)] - 0.5;
+        let idx = Math.floor((h + 1.12 + dither * 0.30) * 1.85);
+        if (sx - sy > 0.44) idx += 2;
+        if (sx + sy < -0.56) idx -= 1;
+        pctx.fillStyle = PAL.water[clamp(idx, 0, PAL.water.length - 1)];
+        pctx.fillRect(x, y, CELL, CELL);
+      }
+    }
+
+    for (let gy = 1, y = CELL; y < H; gy += 2, y += CELL * 2) {
+      for (let gx = 1, x = CELL; x < W; gx += 2, x += CELL * 2) {
+        const h = fieldAt(gx, gy);
+        const sx = fieldAt(gx + 1, gy) - fieldAt(gx - 1, gy);
+        const sy = fieldAt(gx, gy + 1) - fieldAt(gx, gy - 1);
+        const glint = sx * 0.9 - sy * 0.5 + h * 0.18;
+        if (glint > 0.72) {
+          pctx.fillStyle = glint > 1.05 ? PAL.foam : PAL.water[6];
+          pctx.fillRect(x, y, glint > 1.08 ? 5 : 3, 1);
+        } else if (glint < -0.92) {
+          pctx.fillStyle = PAL.water[0];
+          pctx.fillRect(x, y, 4, 1);
+        }
+      }
+    }
+  }
+
+  function drawWaterVeil() {
+    pctx.globalAlpha = 0.24;
+    pctx.fillStyle = PAL.water[3];
+    pctx.fillRect(0, 0, W, H);
+    pctx.globalAlpha = 1;
+
+    for (let gy = 1, y = CELL; y < H; gy += 3, y += CELL * 3) {
+      for (let gx = 1, x = CELL; x < W; gx += 4, x += CELL * 4) {
+        const h = fieldAt(gx, gy);
+        const sx = fieldAt(gx + 1, gy) - fieldAt(gx - 1, gy);
+        const sy = fieldAt(gx, gy + 1) - fieldAt(gx, gy - 1);
+        if (sx * 0.8 - sy * 0.4 + h * 0.12 > 0.82) {
+          pctx.fillStyle = PAL.water[6];
+          pctx.fillRect(x, y, 4, 1);
+        }
+      }
+    }
+  }
+
+  function resetFish(k, i, fromEdge) {
+    const schemes = [
+      { base: PAL.white, mid: PAL.pearl, spot: PAL.orange, spot2: PAL.orange2, fin: PAL.white },
+      { base: PAL.orange, mid: PAL.orange2, spot: PAL.red, spot2: PAL.cream, fin: PAL.orange },
+      { base: PAL.cream, mid: PAL.white, spot: PAL.black, spot2: PAL.orange, fin: PAL.cream },
+      { base: PAL.white, mid: PAL.pearl, spot: PAL.black, spot2: PAL.red, fin: PAL.white }
+    ];
+    const len = rand(48, 66);
+    const side = Math.floor(rand(0, 4));
+    let x = rand(40, W - 40);
+    let y = rand(35, H - 35);
+    let a = rand(0, Math.PI * 2);
+    let goalX = rand(30, W - 30);
+    let goalY = rand(25, H - 25);
+    if (fromEdge) {
+      const m = len * 1.2;
+      if (side === 0) { x = -m; y = rand(20, H - 20); goalX = W + m; goalY = rand(20, H - 20); }
+      if (side === 1) { x = W + m; y = rand(20, H - 20); goalX = -m; goalY = rand(20, H - 20); }
+      if (side === 2) { x = rand(20, W - 20); y = -m; goalX = rand(20, W - 20); goalY = H + m; }
+      if (side === 3) { x = rand(20, W - 20); y = H + m; goalX = rand(20, W - 20); goalY = -m; }
+      a = Math.atan2(goalY - y, goalX - x) + rand(-0.22, 0.22);
+    }
+
+    const depth = clamp((66 - len) / 18 + rand(-0.12, 0.18), 0, 1);
+    Object.assign(k, {
+      x,
+      y,
+      a,
+      speed: rand(48, 68),
+      vel: rand(48, 68),
+      acc: 0,
+      turnVel: 0,
+      curve: 0,
+      cruise: rand(92, 126),
+      goalX,
+      goalY,
+      goalClock: rand(5, 16),
+      turnBias: rand(-0.18, 0.18),
+      len,
+      depth,
+      width: len * rand(0.16, 0.20),
+      phase: rand(0, Math.PI * 2),
+      lastPulse: 0,
+      effort: rand(0.35, 0.8),
+      thrust: 0,
+      visualThrust: 0,
+      hunger: rand(0.35, 1),
+      rest: rand(10, 24),
+      restLimit: rand(0.45, 1.1),
+      wake: 0,
+      scheme: schemes[i % schemes.length]
+    });
+    const tint = k.depth * 0.52;
+    k.drawScheme = {
+      base: mixHex(k.scheme.base, PAL.water[5], tint),
+      mid: mixHex(k.scheme.mid, PAL.water[4], tint),
+      spot: mixHex(k.scheme.spot, PAL.water[3], tint * 0.85),
+      spot2: mixHex(k.scheme.spot2, PAL.water[3], tint * 0.85),
+      fin: mixHex(k.scheme.fin, PAL.water[5], tint)
+    };
+  }
+
+  function spawnFish(i, fromEdge = false) {
+    const k = {};
+    resetFish(k, i, fromEdge);
+    fish.push(k);
+  }
+
+  function padRadius(p) {
+    return Math.max(p.rx, p.ry) + 14;
+  }
+
+  function buildPads() {
+    pads.length = 0;
+    const target = Math.max(7, Math.floor(W * H / 9200));
+    let attempts = 0;
+    while (pads.length < target && attempts++ < target * 80) {
+      const r = rand(18, 38);
+      const p = {
+        x: rand(r, W - r),
+        y: rand(r, H - r),
+        rx: r * rand(0.95, 1.58),
+        ry: r * rand(0.48, 0.82),
+        cut: rand(0.16, 0.52),
+        a: rand(0, Math.PI * 2),
+        vein: rand(0.6, 1.2),
+        veins: Array.from({ length: 9 }, () => rand(0.32, 0.88)),
+        notch: rand(0.7, 1.25),
+        vx: 0,
+        vy: 0,
+        bob: rand(0, Math.PI * 2),
+        mottles: Array.from({ length: 7 }, () => ({
+          x: rand(-0.42, 0.38),
+          y: rand(-0.34, 0.34),
+          rx: rand(0.08, 0.22),
+          ry: rand(0.04, 0.14)
+        })),
+        flower: Math.random() < 0.35
+      };
+      let ok = true;
+      for (const q of pads) {
+        const dx = p.x - q.x;
+        const dy = p.y - q.y;
+        const minD = padRadius(p) + padRadius(q) - rand(6, 18);
+        if (dx * dx + dy * dy < minD * minD) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) pads.push(p);
+    }
+  }
+
+  function scheduleFeed(now) {
+    nextFeed = now + rand(10000, 60000);
+  }
+
+  function updatePopulation(now) {
+    if (now >= nextPopulation) {
+      targetFish = Math.floor(rand(4, 10.99));
+      nextPopulation = now + rand(22000, 52000);
+    }
+
+    if (fish.length < targetFish && Math.random() < 0.018) spawnFish(fish.length, true);
+
+    if (now >= nextSchool) {
+      if (fish.length >= 8 && Math.random() < 0.55) schoolUntil = now + rand(9000, 19000);
+      nextSchool = now + rand(17000, 42000);
+    }
+  }
+
+  function dropFeed(now) {
+    const cx = rand(65, W - 65);
+    const cy = rand(45, H - 45);
+    const count = Math.floor(rand(10, 19));
+    for (let i = 0; i < count; i++) {
+      const a = rand(0, Math.PI * 2);
+      const d = rand(0, 18);
+      pellets.push({
+        x: cx + Math.cos(a) * d,
+        y: cy + Math.sin(a) * d,
+        bob: rand(0, Math.PI * 2),
+        age: 0
+      });
+    }
+    for (let i = 0; i < 5; i++) addWave(cx + rand(-12, 12), cy + rand(-10, 10), rand(0.8, 1.6), rand(3.2, 6), rand(0.32, 0.48));
+    scheduleFeed(now);
+  }
+
+  function update(dt, now) {
+    t += dt;
+    updatePopulation(now);
+    if (now >= nextFeed) dropFeed(now);
+
+    for (const w of waves) w.age += dt;
+    for (let i = waves.length - 1; i >= 0; i--) {
+      if (waves[i].age * waves[i].decay > 1.08) waves.splice(i, 1);
+    }
+
+    for (const pellet of pellets) {
+      pellet.age += dt;
+      pellet.x += Math.sin(t * 0.8 + pellet.bob) * dt * 1.2;
+      pellet.y += Math.cos(t * 0.65 + pellet.bob) * dt * 0.9;
+      if (Math.random() < dt * 0.7) addWave(pellet.x, pellet.y, 0.26, 3.5, 0.62);
+    }
+
+    for (const k of fish) {
+      let ca = Math.cos(k.a);
+      let sa = Math.sin(k.a);
+      k.goalClock -= dt;
+      const gdx = k.goalX - k.x;
+      const gdy = k.goalY - k.y;
+      if (k.goalClock < 0 || gdx * gdx + gdy * gdy < k.len * k.len) {
+        const margin = k.len * 1.2;
+        k.goalX = rand(-margin, W + margin);
+        k.goalY = rand(-margin, H + margin);
+        k.goalClock = rand(8, 22);
+      }
+
+      let target = Math.atan2(k.goalY - k.y, k.goalX - k.x) + Math.sin(t * 0.35 + k.phase) * 0.18 + k.turnBias * 0.35;
+      let close = null;
+      let closeD = Infinity;
+
+      for (const p of pellets) {
+        const dx = p.x - k.x;
+        const dy = p.y - k.y;
+        const d = dx * dx + dy * dy;
+        if (d < closeD) {
+          closeD = d;
+          close = p;
+        }
+      }
+
+      k.rest -= dt;
+      const resting = k.rest < 0;
+      if (k.rest < -k.restLimit) {
+        k.rest = rand(4, 13);
+        k.restLimit = rand(0.8, 2.2);
+      }
+
+      if (close && k.hunger > 0.14 && !resting) {
+        target = Math.atan2(close.y - k.y, close.x - k.x);
+        k.cruise = Math.min(148, k.cruise + dt * 38);
+      } else if (!resting) {
+        k.cruise += (rand(92, 126) - k.cruise) * dt * 0.18;
+      }
+
+      if (now < schoolUntil && fish.length >= 8 && !close) {
+        let sx = 0;
+        let sy = 0;
+        let ax = 0;
+        let ay = 0;
+        let count = 0;
+        for (const other of fish) {
+          if (other === k) continue;
+          const dx = other.x - k.x;
+          const dy = other.y - k.y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < 150 * 150) {
+            sx += other.x;
+            sy += other.y;
+            ax += Math.cos(other.a);
+            ay += Math.sin(other.a);
+            count++;
+          }
+        }
+        if (count) {
+          sx /= count;
+          sy /= count;
+          const cohesion = Math.atan2(sy - k.y, sx - k.x);
+          const alignment = Math.atan2(ay, ax);
+          const schoolTarget = Math.atan2(Math.sin(cohesion) * 0.35 + Math.sin(alignment), Math.cos(cohesion) * 0.35 + Math.cos(alignment));
+          target = Math.atan2(Math.sin(target) * 0.55 + Math.sin(schoolTarget) * 0.45, Math.cos(target) * 0.55 + Math.cos(schoolTarget) * 0.45);
+          k.cruise += (104 - k.cruise) * dt * 0.22;
+        }
+      }
+
+      let repelX = 0;
+      let repelY = 0;
+      const noseX = k.x + ca * k.len * 0.28;
+      const noseY = k.y + sa * k.len * 0.28;
+      for (const p of pads) {
+        const dx = noseX - p.x;
+        const dy = noseY - p.y;
+        const d = Math.sqrt(dx * dx + dy * dy) || 1;
+        const r = padRadius(p);
+        if (d < r) {
+          const push = (r - d) / r;
+          repelX += dx / d * push;
+          repelY += dy / d * push;
+        }
+      }
+
+      for (const other of fish) {
+        if (other === k) continue;
+        const kpx = k.x + ca * k.vel * 0.75;
+        const kpy = k.y + sa * k.vel * 0.75;
+        const opx = other.x + Math.cos(other.a) * other.vel * 0.75;
+        const opy = other.y + Math.sin(other.a) * other.vel * 0.75;
+        const dx = kpx - opx;
+        const dy = kpy - opy;
+        const d2 = dx * dx + dy * dy;
+        const r = (k.len + other.len) * 0.62;
+        if (d2 > 0.01 && d2 < r * r) {
+          const d = Math.sqrt(d2);
+          const push = (r - d) / r;
+          repelX += dx / d * push * 1.15;
+          repelY += dy / d * push * 1.15;
+        }
+      }
+
+      if (repelX || repelY) {
+        const avoid = Math.atan2(repelY, repelX);
+        const mix = clamp(Math.hypot(repelX, repelY) * 0.85, 0, 0.92);
+        target = Math.atan2(
+          Math.sin(target) * (1 - mix) + Math.sin(avoid) * mix,
+          Math.cos(target) * (1 - mix) + Math.cos(avoid) * mix
+        );
+        k.cruise *= 0.994;
+      }
+
+      const da = Math.atan2(Math.sin(target - k.a), Math.cos(target - k.a));
+      const turnGoal = clamp(da * 2.25, -1.35, 1.35);
+      k.turnVel += (turnGoal - k.turnVel) * dt * 3.2;
+      k.turnVel *= Math.pow(0.90, dt * 60);
+      k.a += k.turnVel * dt;
+      k.curve += (k.turnVel - k.curve) * dt * 5.0;
+      ca = Math.cos(k.a);
+      sa = Math.sin(k.a);
+
+      const desiredEffort = resting ? 0.12 : clamp((k.cruise - k.vel) / 46 + Math.abs(da) * 0.14 + (close ? 0.35 : 0), 0.30, 1.25);
+      k.effort += (desiredEffort - k.effort) * dt * 2.0;
+      const beatRate = resting ? 1.1 : 1.45 + k.vel * 0.108 + k.effort * 1.95;
+      const oldPulse = Math.max(0, Math.sin(k.phase));
+      k.phase += dt * beatRate;
+      const pulse = Math.max(0, Math.sin(k.phase));
+      k.thrust = Math.max(0, pulse - oldPulse) * k.effort;
+      k.visualThrust += (k.thrust - k.visualThrust) * dt * 7.5;
+      const oldVel = k.vel;
+      const drive = k.thrust * (resting ? 28 : 212);
+      const glide = (resting ? 0.8 - k.vel : k.cruise - k.vel) * 0.26;
+      const drag = k.vel * k.vel * 0.0009;
+      k.acc = drive + glide - drag;
+      k.vel = clamp(k.vel + k.acc * dt, 0, 160);
+      k.vel *= Math.pow(resting ? 0.982 : 0.997, dt * 60);
+      k.acc = (k.vel - oldVel) / Math.max(dt, 0.001);
+      k.speed = k.vel;
+      k.x += ca * k.vel * dt;
+      k.y += sa * k.vel * dt;
+      k.hunger = Math.min(1, k.hunger + dt * 0.018);
+      k.wake -= dt;
+
+      for (const p of pads) {
+        const dx = p.x - k.x;
+        const dy = p.y - k.y;
+        const d2 = dx * dx + dy * dy;
+        const r = padRadius(p) + k.len * 0.45;
+        if (d2 > 1 && d2 < r * r) {
+          const d = Math.sqrt(d2);
+          const push = (1 - d / r) * k.vel * dt * 0.018;
+          p.vx += dx / d * push;
+          p.vy += dy / d * push;
+        }
+      }
+
+      const margin = k.len * 1.7;
+      if (k.x < -margin || k.x > W + margin || k.y < -margin || k.y > H + margin) {
+        if (fish.length > targetFish) {
+          fish.splice(fish.indexOf(k), 1);
+          continue;
+        }
+        resetFish(k, fish.indexOf(k), true);
+        continue;
+      }
+
+      if (k.wake <= 0) {
+        const tailX = k.x - ca * k.len * 0.46;
+        const tailY = k.y - sa * k.len * 0.46;
+        addWave(tailX, tailY, 0.64, 5.4, 0.26);
+        addWave(k.x - sa * k.width * 0.8, k.y + ca * k.width * 0.8, 0.22, 4.0, 0.36);
+        addWave(k.x + sa * k.width * 0.8, k.y - ca * k.width * 0.8, 0.22, 4.0, 0.36);
+        k.wake = rand(0.28, 0.44);
+      }
+
+      for (let i = pellets.length - 1; i >= 0; i--) {
+        const p = pellets[i];
+        const dx = p.x - (k.x + ca * k.len * 0.32);
+        const dy = p.y - (k.y + sa * k.len * 0.32);
+        if (dx * dx + dy * dy < k.width * k.width * 1.7) {
+          pellets.splice(i, 1);
+          k.hunger *= 0.42;
+          addWave(p.x, p.y, 1.05, 5.6, 0.24);
+          pops.push({ x: p.x, y: p.y, life: 1 });
+          break;
+        }
+      }
+    }
+
+    for (let i = pops.length - 1; i >= 0; i--) {
+      pops[i].life -= dt * 1.4;
+      pops[i].y -= dt * 4;
+      if (pops[i].life <= 0) pops.splice(i, 1);
+    }
+
+    for (const p of pads) {
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vx *= Math.pow(0.90, dt * 60);
+      p.vy *= Math.pow(0.90, dt * 60);
+      p.x = clamp(p.x, p.rx + 4, W - p.rx - 4);
+      p.y = clamp(p.y, p.ry + 4, H - p.ry - 4);
+    }
+  }
+
+  function poly(points, color) {
+    pctx.fillStyle = color;
+    pctx.beginPath();
+    pctx.moveTo(Math.round(points[0][0]), Math.round(points[0][1]));
+    for (let i = 1; i < points.length; i++) pctx.lineTo(Math.round(points[i][0]), Math.round(points[i][1]));
+    pctx.closePath();
+    pctx.fill();
+  }
+
+  function drawPad(p) {
+    pctx.save();
+    pctx.translate(Math.round(p.x), Math.round(p.y + Math.sin(t * 0.9 + p.bob) * 0.7));
+    pctx.rotate(p.a + Math.sin(t * 0.16 + p.x) * 0.035);
+
+    pctx.fillStyle = "rgba(4, 19, 29, .20)";
+    pctx.beginPath();
+    pctx.ellipse(4, 5, p.rx * 0.98, p.ry * 0.95, 0, 0, Math.PI * 2);
+    pctx.fill();
+
+    pctx.fillStyle = PAL.rim;
+    pctx.beginPath();
+    pctx.moveTo(0, 0);
+    pctx.ellipse(0, 0, p.rx, p.ry, 0, p.cut, Math.PI * 2 - p.cut);
+    pctx.closePath();
+    pctx.fill();
+
+    pctx.fillStyle = PAL.leaf1;
+    pctx.beginPath();
+    pctx.moveTo(0, 0);
+    pctx.ellipse(-p.rx * 0.02, -p.ry * 0.02, p.rx * 0.90, p.ry * 0.86, 0, p.cut + 0.06, Math.PI * 2 - p.cut * p.notch - 0.07);
+    pctx.closePath();
+    pctx.fill();
+
+    pctx.fillStyle = PAL.leaf0;
+    pctx.beginPath();
+    pctx.ellipse(-p.rx * 0.20, p.ry * 0.20, p.rx * 0.44, p.ry * 0.24, -0.20, 0, Math.PI * 2);
+    pctx.fill();
+
+    pctx.fillStyle = PAL.leaf2;
+    pctx.beginPath();
+    pctx.ellipse(p.rx * 0.10, -p.ry * 0.13, p.rx * 0.46, p.ry * 0.24, -0.25, 0, Math.PI * 2);
+    pctx.fill();
+
+    for (const m of p.mottles) {
+      pctx.fillStyle = m.x + m.y > 0 ? PAL.leaf0 : PAL.leaf2;
+      pctx.beginPath();
+      pctx.ellipse(p.rx * m.x, p.ry * m.y, p.rx * m.rx, p.ry * m.ry, m.x, 0, Math.PI * 2);
+      pctx.fill();
+    }
+
+    pctx.fillStyle = PAL.leaf3;
+    for (let i = -4; i <= 4; i++) {
+      pctx.save();
+      pctx.rotate(i * 0.13 * p.vein + Math.sin(p.x + i) * 0.035);
+      pctx.fillRect(0, 0, Math.round(p.rx * p.veins[i + 4]), i === 0 ? 2 : 1);
+      pctx.restore();
+    }
+
+    pctx.fillStyle = PAL.leaf2;
+    pctx.fillRect(Math.round(-p.rx * 0.26), Math.round(-p.ry * 0.30), Math.round(p.rx * 0.44), 1);
+    pctx.fillStyle = PAL.rim;
+    pctx.fillRect(Math.round(-p.rx * 0.60), Math.round(p.ry * 0.52), Math.round(p.rx * 0.48), 2);
+    pctx.fillStyle = PAL.leafBlue;
+    pctx.fillRect(Math.round(p.rx * 0.45), Math.round(p.ry * 0.32), Math.round(p.rx * 0.14), 2);
+
+    if (p.flower) {
+      pctx.fillStyle = PAL.flower;
+      pctx.fillRect(-2, -6, 4, 12);
+      pctx.fillRect(-6, -2, 12, 4);
+      pctx.fillStyle = PAL.flower2;
+      pctx.fillRect(-2, -2, 4, 4);
+    }
+    pctx.restore();
+  }
+
+  function drawFish(k) {
+    const L = k.len;
+    const Wd = k.width;
+    const wig = Math.sin(k.phase);
+    const accelBend = clamp(Math.max(0, k.acc) / 115, 0, 0.24);
+    const bendAmp = 0.18 + k.effort * 0.24 + k.visualThrust * 0.24 + accelBend;
+    const s = k.drawScheme;
+    const top = [];
+    const bot = [];
+    const profile = [
+      [-0.50, 0.10], [-0.36, 0.46], [-0.18, 0.88], [0.04, 1.00],
+      [0.25, 0.83], [0.42, 0.56], [0.52, 0.18]
+    ];
+
+    function bendAt(u) {
+      const tailWeight = clamp((0.55 - u) * 1.55, 0, 1);
+      const swim = Math.sin((u + 0.5) * Math.PI * 1.5 + k.phase) * Wd * bendAmp * tailWeight;
+      const turn = -k.curve * Wd * 0.70 * tailWeight * tailWeight;
+      return swim + turn;
+    }
+
+    function pt(u, v) {
+      return [u * L, v * Wd + bendAt(u)];
+    }
+
+    for (const [u, w] of profile) {
+      const bend = bendAt(u);
+      top.push([u * L, -w * Wd + bend]);
+      bot.unshift([u * L, w * Wd + bend]);
+    }
+
+    pctx.save();
+    pctx.translate(Math.round(k.x), Math.round(k.y));
+    pctx.rotate(k.a);
+
+    pctx.fillStyle = "rgba(4, 19, 29, .32)";
+    pctx.beginPath();
+    pctx.ellipse(0, 3, L * 0.52, Wd * 0.9, 0, 0, Math.PI * 2);
+    pctx.fill();
+
+    poly([pt(-0.48, 0.02), pt(-0.72, -0.72), pt(-0.60, -0.03), pt(-0.72, 0.72)], s.fin);
+    poly([pt(-0.52, 0.00), pt(-0.78, -0.42), pt(-0.67, 0.00), pt(-0.78, 0.42)], s.spot);
+    poly([pt(-0.04, -0.68), pt(-0.28, -1.34 - wig * 0.22), pt(-0.18, -0.18)], s.fin);
+    poly([pt(-0.04, 0.68), pt(-0.28, 1.34 + wig * 0.22), pt(-0.18, 0.18)], s.fin);
+
+    poly(top.concat(bot), PAL.dark);
+    const insetTop = top.map(([x, y]) => [x * 0.985 + L * 0.004, y * 0.86]);
+    const insetBot = bot.map(([x, y]) => [x * 0.985 + L * 0.004, y * 0.86]);
+    poly(insetTop.concat(insetBot), s.base);
+    poly([pt(0.12, -0.54), pt(0.37, -0.32), pt(0.42, 0.22), pt(0.05, 0.50), pt(-0.03, 0.05)], s.mid);
+    poly([pt(-0.24, -0.48), pt(-0.02, -0.42), pt(0.04, 0.22), pt(-0.18, 0.50), pt(-0.32, 0.04)], s.spot);
+    poly([pt(-0.46, -0.20), pt(-0.28, -0.30), pt(-0.20, 0.24), pt(-0.42, 0.34)], s.spot2);
+    poly([pt(0.22, -0.44), pt(0.45, -0.20), pt(0.35, 0.08), pt(0.16, 0.02)], s.spot);
+
+    pctx.fillStyle = "rgba(255,255,255,.38)";
+    pctx.fillRect(Math.round(-L * 0.05), Math.round(-Wd * 0.62), Math.round(L * 0.30), 2);
+    pctx.fillStyle = "rgba(4, 19, 29, .22)";
+    pctx.fillRect(Math.round(-L * 0.30), Math.round(Wd * 0.48), Math.round(L * 0.42), 2);
+    pctx.fillStyle = PAL.black;
+    pctx.fillRect(Math.round(L * 0.40), Math.round(-Wd * 0.23), 3, 3);
+    pctx.fillRect(Math.round(L * 0.40), Math.round(Wd * 0.08), 3, 3);
+    pctx.fillStyle = s.spot2;
+    pctx.fillRect(Math.round(L * 0.47), Math.round(-Wd * 0.05), 4, 3);
+
+    pctx.restore();
+  }
+
+  function drawPellet(p) {
+    const x = Math.round(p.x);
+    const y = Math.round(p.y + Math.sin(t * 3 + p.bob));
+    pctx.fillStyle = PAL.dark;
+    pctx.fillRect(x + 1, y + 1, 4, 4);
+    pctx.fillStyle = PAL.pellet;
+    pctx.fillRect(x, y, 4, 4);
+    pctx.fillStyle = PAL.pelletHi;
+    pctx.fillRect(x, y, 2, 2);
+  }
+
+  function drawPop(p) {
+    pctx.fillStyle = `rgba(212, 239, 230, ${p.life * 0.7})`;
+    pctx.fillRect(Math.round(p.x), Math.round(p.y), 3, 3);
+  }
+
+  function draw() {
+    drawWater();
+    fishDraw.length = fish.length;
+    for (let i = 0; i < fish.length; i++) fishDraw[i] = fish[i];
+    fishDraw.sort((a, b) => b.depth - a.depth);
+    for (const k of fishDraw) drawFish(k);
+    drawWaterVeil();
+    for (const p of pads) drawPad(p);
+    for (const p of pellets) drawPellet(p);
+    for (const p of pops) drawPop(p);
+
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = PAL.water[0];
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(pond, 0, 0, W * scale, H * scale);
+  }
+
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    update(dt, now);
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  resize();
+  buildPads();
+  targetFish = 6;
+  nextPopulation = performance.now() + rand(14000, 26000);
+  nextSchool = performance.now() + rand(9000, 22000);
+  for (let i = 0; i < targetFish; i++) spawnFish(i);
+  scheduleFeed(performance.now());
+
+  addEventListener("resize", () => {
+    resize();
+    buildPads();
+  });
+
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
