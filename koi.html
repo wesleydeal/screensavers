@@ -75,6 +75,7 @@
   let targetFish = 5;
   let nextSchool = 0;
   let schoolUntil = 0;
+  let feedBatch = 0;
   let cols = 0;
   let rows = 0;
   let field = new Float32Array(0);
@@ -276,6 +277,7 @@
       thrust: 0,
       visualThrust: 0,
       hunger: rand(0.35, 1),
+      feedCaps: Object.create(null),
       rest: rand(10, 24),
       restLimit: rand(0.45, 1.1),
       wake: 0,
@@ -295,6 +297,17 @@
     const k = {};
     resetFish(k, i, fromEdge);
     fish.push(k);
+  }
+
+  function canEatPellet(k, batch) {
+    let cap = k.feedCaps[batch];
+    if (!cap) cap = k.feedCaps[batch] = { limit: Math.floor(rand(1, 5)), eaten: 0 };
+    return cap.eaten < cap.limit;
+  }
+
+  function markPelletEaten(k, batch) {
+    const cap = k.feedCaps[batch] || (k.feedCaps[batch] = { limit: Math.floor(rand(1, 5)), eaten: 0 });
+    cap.eaten++;
   }
 
   function padRadius(p) {
@@ -360,9 +373,8 @@
     }
   }
 
-  function dropFeed(now) {
-    const cx = rand(65, W - 65);
-    const cy = rand(45, H - 45);
+  function dropFeedAt(cx, cy, now) {
+    feedBatch++;
     const count = Math.floor(rand(10, 19));
     for (let i = 0; i < count; i++) {
       const a = rand(0, Math.PI * 2);
@@ -371,10 +383,15 @@
         x: cx + Math.cos(a) * d,
         y: cy + Math.sin(a) * d,
         bob: rand(0, Math.PI * 2),
-        age: 0
+        age: 0,
+        batch: feedBatch
       });
     }
     for (let i = 0; i < 5; i++) addWave(cx + rand(-12, 12), cy + rand(-10, 10), rand(0.8, 1.6), rand(3.2, 6), rand(0.32, 0.48));
+  }
+
+  function dropFeed(now) {
+    dropFeedAt(rand(65, W - 65), rand(45, H - 45), now);
     scheduleFeed(now);
   }
 
@@ -413,6 +430,7 @@
       let closeD = Infinity;
 
       for (const p of pellets) {
+        if (!canEatPellet(k, p.batch)) continue;
         const dx = p.x - k.x;
         const dy = p.y - k.y;
         const d = dx * dx + dy * dy;
@@ -575,10 +593,12 @@
 
       for (let i = pellets.length - 1; i >= 0; i--) {
         const p = pellets[i];
+        if (!canEatPellet(k, p.batch)) continue;
         const dx = p.x - (k.x + ca * k.len * 0.32);
         const dy = p.y - (k.y + sa * k.len * 0.32);
         if (dx * dx + dy * dy < k.width * k.width * 1.7) {
           pellets.splice(i, 1);
+          markPelletEaten(k, p.batch);
           k.hunger *= 0.42;
           addWave(p.x, p.y, 1.05, 5.6, 0.24);
           pops.push({ x: p.x, y: p.y, life: 1 });
@@ -797,6 +817,16 @@
   addEventListener("resize", () => {
     resize();
     buildPads();
+  });
+
+  canvas.addEventListener("pointerdown", (event) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = clamp((event.clientX - rect.left) / scale, 20, W - 20);
+    const y = clamp((event.clientY - rect.top) / scale, 20, H - 20);
+    const now = performance.now();
+    dropFeedAt(x, y, now);
+    scheduleFeed(now);
+    event.preventDefault();
   });
 
   requestAnimationFrame(frame);
