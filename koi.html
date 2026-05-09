@@ -427,7 +427,7 @@
   }
 
   function generatePadTexture(r, veins) {
-    const tw = 64, th = 64;
+    const tw = Math.max(8, Math.round(r * 2)), th = tw;
     const c = document.createElement("canvas");
     c.width = tw; c.height = th;
     const tc = c.getContext("2d");
@@ -469,16 +469,22 @@
           const ex = Math.cos(vein.angle) * vein.len;
           const ey = Math.sin(vein.angle) * vein.len;
           let minD = Infinity;
-          for (let s = 0; s <= 4; s++) {
-            const st = s / 4;
+          let lastBx = 0, lastBy = 0;
+          for (let s = 1; s <= 8; s++) {
+            const st = s / 8;
             const bx = st * st * ex + 2 * st * (1 - st) * cx2;
             const by = st * st * ey + 2 * st * (1 - st) * cy2;
-            const ddx = u - bx, ddy = v - by;
+            const vx = bx - lastBx, vy = by - lastBy;
+            const wx = u - lastBx, wy = v - lastBy;
+            const segLen2 = vx * vx + vy * vy;
+            const h = segLen2 > 0 ? clamp((wx * vx + wy * vy) / segLen2, 0, 1) : 0;
+            const ddx = u - (lastBx + vx * h), ddy = v - (lastBy + vy * h);
             minD = Math.min(minD, ddx * ddx + ddy * ddy);
+            lastBx = bx; lastBy = by;
           }
-          const veinW = 0.14 + 0.06 * (1 - dist);
+          const veinW = 0.055 + 0.035 * (1 - dist);
           if (minD < veinW * veinW) {
-            const blend = clamp(1 - Math.sqrt(minD) / veinW, 0, 1) * 0.9;
+            const blend = Math.pow(clamp(1 - Math.sqrt(minD) / veinW, 0, 1), 1.45) * 0.86;
             cr = cr + (rim[0] - cr) * blend;
             cg = cg + (rim[1] - cg) * blend;
             cb = cb + (rim[2] - cb) * blend;
