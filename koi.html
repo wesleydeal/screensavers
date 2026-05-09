@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title></title>
 <style>
-  @import url("https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap");
+  @import url("https://cdn.jsdelivr.net/npm/@fontsource/libre-caslon-condensed@latest/index.css");
 
   html, body {
     margin: 0;
@@ -173,7 +173,9 @@
     clockSeconds: false,
     clock24: false,
     clockDate: false,
-    padScale: 1
+    padScale: 1,
+    clockX: null,
+    clockY: null
   };
 
   const rand = (a, b) => a + Math.random() * (b - a);
@@ -185,6 +187,53 @@
       x: (event.clientX - rect.left) / scale,
       y: (event.clientY - rect.top) / scale
     };
+  }
+
+  function readBoolParam(params, key, fallback) {
+    if (!params.has(key)) return fallback;
+    return params.get(key) === "1";
+  }
+
+  function readNumberParam(params, key, fallback, min, max) {
+    if (!params.has(key)) return fallback;
+    const value = Number(params.get(key));
+    return Number.isFinite(value) ? clamp(value, min, max) : fallback;
+  }
+
+  function loadSettingsFromUrl() {
+    const params = new URLSearchParams(location.search);
+    settings.autoFeed = readBoolParam(params, "autoFeed", settings.autoFeed);
+    settings.clock = readBoolParam(params, "clock", settings.clock);
+    settings.clockScale = readNumberParam(params, "clockScale", settings.clockScale, 0.9, 2.7);
+    settings.clockSeconds = readBoolParam(params, "seconds", settings.clockSeconds);
+    settings.clock24 = readBoolParam(params, "h24", settings.clock24);
+    settings.clockDate = readBoolParam(params, "date", settings.clockDate);
+    settings.padScale = readNumberParam(params, "pads", settings.padScale, 0, 2);
+    settings.clockX = readNumberParam(params, "clockX", settings.clockX, 0, 9999);
+    settings.clockY = readNumberParam(params, "clockY", settings.clockY, 0, 9999);
+
+    autoFeedInput.checked = settings.autoFeed;
+    clockInput.checked = settings.clock;
+    clockScaleInput.value = String(settings.clockScale);
+    clockSecondsInput.checked = settings.clockSeconds;
+    clock24Input.checked = settings.clock24;
+    clockDateInput.checked = settings.clockDate;
+    padSlider.value = String(settings.padScale);
+  }
+
+  function writeSettingsToUrl() {
+    const params = new URLSearchParams();
+    if (!settings.autoFeed) params.set("autoFeed", "0");
+    if (settings.clock) params.set("clock", "1");
+    if (settings.clockScale !== 1.6) params.set("clockScale", settings.clockScale.toFixed(1));
+    if (settings.clockSeconds) params.set("seconds", "1");
+    if (settings.clock24) params.set("h24", "1");
+    if (settings.clockDate) params.set("date", "1");
+    if (settings.padScale !== 1) params.set("pads", settings.padScale.toFixed(1));
+    if (settings.clockX !== null) params.set("clockX", Math.round(settings.clockX));
+    if (settings.clockY !== null) params.set("clockY", Math.round(settings.clockY));
+    const query = params.toString();
+    history.replaceState(null, "", `${location.pathname}${query ? `?${query}` : ""}${location.hash}`);
   }
 
   function mixHex(a, b, t) {
@@ -418,7 +467,12 @@
   }
 
   function findClockSpot() {
-    return { x: W * 0.5, y: H * 0.5, vx: 0, vy: 0, bob: rand(0, Math.PI * 2) };
+    const x = settings.clockX === null ? W * 0.5 : settings.clockX;
+    const y = settings.clockY === null ? H * 0.5 : settings.clockY;
+    const spot = { x, y, vx: 0, vy: 0, bob: rand(0, Math.PI * 2) };
+    clockSpot = spot;
+    clampClockSpot();
+    return spot;
   }
 
   function clockBounds() {
@@ -865,6 +919,22 @@
     pctx.restore();
   }
 
+  function drawClockText(text, x, y) {
+    const digitAdvance = Math.ceil(pctx.measureText("8").width);
+    let total = 0;
+    for (const ch of text) total += /\d/.test(ch) ? digitAdvance : pctx.measureText(ch).width;
+    let cursor = x - total * 0.5;
+    pctx.textAlign = "left";
+    for (const ch of text) {
+      const advance = /\d/.test(ch) ? digitAdvance : pctx.measureText(ch).width;
+      const drawX = /\d/.test(ch) ? cursor + (advance - pctx.measureText(ch).width) * 0.5 : cursor;
+      pctx.strokeText(ch, Math.round(drawX), y);
+      pctx.fillText(ch, Math.round(drawX), y);
+      cursor += advance;
+    }
+    pctx.textAlign = "center";
+  }
+
   function drawClock() {
     if (!settings.clock) return;
     if (!clockSpot) clockSpot = findClockSpot();
@@ -890,13 +960,12 @@
     pctx.fillStyle = "rgba(173, 218, 209, .84)";
     const x = Math.round(clockSpot.x);
     const y = Math.round(clockSpot.y + Math.sin(t * 0.9 + clockSpot.bob) * 0.7);
-    pctx.font = `${size}px "Instrument Serif", Georgia, serif`;
-    pctx.strokeText(time, x, y);
-    pctx.fillText(time, x, y);
+    pctx.font = `${size}px "Libre Caslon Condensed", Georgia, serif`;
+    pctx.fontKerning = "none";
+    drawClockText(time, x, y);
     if (settings.clockDate) {
-      pctx.font = `${dateSize}px "Instrument Serif", Georgia, serif`;
-      pctx.strokeText(dateText, x, y + gap);
-      pctx.fillText(dateText, x, y + gap);
+      pctx.font = `${dateSize}px "Libre Caslon Condensed", Georgia, serif`;
+      drawClockText(dateText, x, y + gap);
     }
     pctx.restore();
   }
@@ -1008,6 +1077,7 @@
     requestAnimationFrame(frame);
   }
 
+  loadSettingsFromUrl();
   resize();
   buildPads();
   targetFish = 6;
@@ -1036,34 +1106,41 @@
   autoFeedInput.addEventListener("change", () => {
     settings.autoFeed = autoFeedInput.checked;
     if (settings.autoFeed) scheduleFeed(performance.now());
+    writeSettingsToUrl();
   });
 
   clockInput.addEventListener("change", () => {
     settings.clock = clockInput.checked;
     clockSpot = null;
+    writeSettingsToUrl();
   });
 
   clockScaleInput.addEventListener("input", () => {
     settings.clockScale = Number(clockScaleInput.value);
     clockSpot = null;
+    writeSettingsToUrl();
   });
 
   clockSecondsInput.addEventListener("change", () => {
     settings.clockSeconds = clockSecondsInput.checked;
+    writeSettingsToUrl();
   });
 
   clock24Input.addEventListener("change", () => {
     settings.clock24 = clock24Input.checked;
+    writeSettingsToUrl();
   });
 
   clockDateInput.addEventListener("change", () => {
     settings.clockDate = clockDateInput.checked;
     clockSpot = null;
+    writeSettingsToUrl();
   });
 
   padSlider.addEventListener("input", () => {
     settings.padScale = Number(padSlider.value);
     buildPads();
+    writeSettingsToUrl();
   });
 
   controls.addEventListener("pointerdown", (event) => event.stopPropagation());
@@ -1077,6 +1154,8 @@
       clockSpot.x = pos.x;
       clockSpot.y = pos.y;
       clampClockSpot();
+      settings.clockX = clockSpot.x;
+      settings.clockY = clockSpot.y;
       canvas.setPointerCapture(event.pointerId);
       event.preventDefault();
       return;
@@ -1097,6 +1176,8 @@
     clockSpot.vx = 0;
     clockSpot.vy = 0;
     clampClockSpot();
+    settings.clockX = clockSpot.x;
+    settings.clockY = clockSpot.y;
     event.preventDefault();
   });
 
@@ -1105,6 +1186,11 @@
     clockDragging = false;
     if (event.pointerId !== undefined && canvas.hasPointerCapture(event.pointerId)) {
       canvas.releasePointerCapture(event.pointerId);
+    }
+    if (clockSpot) {
+      settings.clockX = clockSpot.x;
+      settings.clockY = clockSpot.y;
+      writeSettingsToUrl();
     }
   }
 
