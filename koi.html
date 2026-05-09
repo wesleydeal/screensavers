@@ -356,6 +356,7 @@
       }
     }
     ctx.putImageData(img, 0, 0);
+    c._pixels = new Uint8Array(d);
     return c;
   }
 
@@ -1130,9 +1131,8 @@
       poly([pt(0.22, -0.44), pt(0.45, -0.20), pt(0.35, 0.08), pt(0.16, 0.02)], s.spot);
     } else if (k.texture) {
       const tw = k.texture.width, th = k.texture.height;
-      const tctx = k.texture.getContext("2d");
-      const tdata = tctx.getImageData(0, 0, tw, th).data;
-      const res = 4;
+      const tdata = k.texture._pixels;
+      const res = 2;
       const profileU = [-0.50, -0.36, -0.18, 0.04, 0.25, 0.42, 0.52];
       const profileW = [0.10, 0.46, 0.88, 1.00, 0.83, 0.56, 0.18];
       function bodyWidth(u) {
