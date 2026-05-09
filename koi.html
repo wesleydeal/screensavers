@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title></title>
 <style>
-  @import url("https://cdn.jsdelivr.net/npm/@fontsource/libre-caslon-condensed@latest/index.css");
+  @import url("https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap");
 
   html, body {
     margin: 0;
@@ -66,6 +66,13 @@
     accent-color: #6fb2a9;
   }
 
+  .controls select {
+    color: #b8d7cf;
+    background: rgba(6, 25, 35, .82);
+    border: 1px solid rgba(111, 178, 169, .24);
+    font: inherit;
+  }
+
   .subcontrols {
     display: grid;
     gap: 7px;
@@ -81,9 +88,9 @@
   <label>clock <input id="clockToggle" type="checkbox"></label>
   <div class="subcontrols" aria-label="clock options">
     <label>scale <input id="clockScale" type="range" min="0.9" max="2.7" step="0.1" value="1.6"></label>
-    <label>seconds <input id="clockSeconds" type="checkbox"></label>
-    <label>24h <input id="clock24" type="checkbox"></label>
+    <label>time <select id="clockFormat"><option value="12">12h</option><option value="24">24h</option><option value="secs">secs</option></select></label>
     <label>date <input id="clockDate" type="checkbox"></label>
+    <label>movement <input id="clockMovement" type="checkbox" checked></label>
   </div>
   <label>lily pads <input id="padSlider" type="range" min="0" max="2" step="0.1" value="1"></label>
 </div>
@@ -96,9 +103,9 @@
   const autoFeedInput = document.getElementById("autoFeed");
   const clockInput = document.getElementById("clockToggle");
   const clockScaleInput = document.getElementById("clockScale");
-  const clockSecondsInput = document.getElementById("clockSeconds");
-  const clock24Input = document.getElementById("clock24");
+  const clockFormatInput = document.getElementById("clockFormat");
   const clockDateInput = document.getElementById("clockDate");
+  const clockMovementInput = document.getElementById("clockMovement");
   const padSlider = document.getElementById("padSlider");
   const ctx = canvas.getContext("2d", { alpha: false });
   const pond = document.createElement("canvas");
@@ -170,9 +177,9 @@
     autoFeed: true,
     clock: false,
     clockScale: 1.6,
-    clockSeconds: false,
-    clock24: false,
+    clockFormat: "12",
     clockDate: false,
+    clockMovement: true,
     padScale: 1,
     clockX: null,
     clockY: null
@@ -205,9 +212,16 @@
     settings.autoFeed = readBoolParam(params, "autoFeed", settings.autoFeed);
     settings.clock = readBoolParam(params, "clock", settings.clock);
     settings.clockScale = readNumberParam(params, "clockScale", settings.clockScale, 0.9, 2.7);
-    settings.clockSeconds = readBoolParam(params, "seconds", settings.clockSeconds);
-    settings.clock24 = readBoolParam(params, "h24", settings.clock24);
+    if (params.has("format")) {
+      const format = params.get("format");
+      if (format === "12" || format === "24" || format === "secs") settings.clockFormat = format;
+    } else if (readBoolParam(params, "seconds", false)) {
+      settings.clockFormat = "secs";
+    } else if (readBoolParam(params, "h24", false)) {
+      settings.clockFormat = "24";
+    }
     settings.clockDate = readBoolParam(params, "date", settings.clockDate);
+    settings.clockMovement = readBoolParam(params, "movement", settings.clockMovement);
     settings.padScale = readNumberParam(params, "pads", settings.padScale, 0, 2);
     settings.clockX = readNumberParam(params, "clockX", settings.clockX, 0, 9999);
     settings.clockY = readNumberParam(params, "clockY", settings.clockY, 0, 9999);
@@ -215,9 +229,9 @@
     autoFeedInput.checked = settings.autoFeed;
     clockInput.checked = settings.clock;
     clockScaleInput.value = String(settings.clockScale);
-    clockSecondsInput.checked = settings.clockSeconds;
-    clock24Input.checked = settings.clock24;
+    clockFormatInput.value = settings.clockFormat;
     clockDateInput.checked = settings.clockDate;
+    clockMovementInput.checked = settings.clockMovement;
     padSlider.value = String(settings.padScale);
   }
 
@@ -226,9 +240,9 @@
     if (!settings.autoFeed) params.set("autoFeed", "0");
     if (settings.clock) params.set("clock", "1");
     if (settings.clockScale !== 1.6) params.set("clockScale", settings.clockScale.toFixed(1));
-    if (settings.clockSeconds) params.set("seconds", "1");
-    if (settings.clock24) params.set("h24", "1");
+    if (settings.clockFormat !== "12") params.set("format", settings.clockFormat);
     if (settings.clockDate) params.set("date", "1");
+    if (!settings.clockMovement) params.set("movement", "0");
     if (settings.padScale !== 1) params.set("pads", settings.padScale.toFixed(1));
     if (settings.clockX !== null) params.set("clockX", Math.round(settings.clockX));
     if (settings.clockY !== null) params.set("clockY", Math.round(settings.clockY));
@@ -477,7 +491,7 @@
 
   function clockBounds() {
     const size = Math.round(20 * settings.clockScale);
-    const width = (settings.clockSeconds ? 74 : 54) * settings.clockScale;
+    const width = (settings.clockFormat === "secs" ? 74 : 54) * settings.clockScale;
     const height = settings.clockDate ? size * 1.75 : size * 0.8;
     return {
       x: Math.ceil(width * 0.5 + 4),
@@ -773,7 +787,7 @@
           p.vy += dy / d * push;
         }
       }
-      if (settings.clock && clockSpot) {
+      if (settings.clock && settings.clockMovement && clockSpot) {
         const dx = clockSpot.x - k.x;
         const dy = clockSpot.y - k.y;
         const d2 = dx * dx + dy * dy;
@@ -838,8 +852,9 @@
     if (settings.clock && clockSpot) {
       clockSpot.x += clockSpot.vx;
       clockSpot.y += clockSpot.vy;
-      clockSpot.vx *= Math.pow(0.91, dt * 60);
-      clockSpot.vy *= Math.pow(0.91, dt * 60);
+      const damping = settings.clockMovement ? 0.91 : 0.82;
+      clockSpot.vx *= Math.pow(damping, dt * 60);
+      clockSpot.vy *= Math.pow(damping, dt * 60);
       clampClockSpot();
     }
   }
@@ -919,22 +934,6 @@
     pctx.restore();
   }
 
-  function drawClockText(text, x, y) {
-    const digitAdvance = Math.ceil(pctx.measureText("8").width);
-    let total = 0;
-    for (const ch of text) total += /\d/.test(ch) ? digitAdvance : pctx.measureText(ch).width;
-    let cursor = x - total * 0.5;
-    pctx.textAlign = "left";
-    for (const ch of text) {
-      const advance = /\d/.test(ch) ? digitAdvance : pctx.measureText(ch).width;
-      const drawX = /\d/.test(ch) ? cursor + (advance - pctx.measureText(ch).width) * 0.5 : cursor;
-      pctx.strokeText(ch, Math.round(drawX), y);
-      pctx.fillText(ch, Math.round(drawX), y);
-      cursor += advance;
-    }
-    pctx.textAlign = "center";
-  }
-
   function drawClock() {
     if (!settings.clock) return;
     if (!clockSpot) clockSpot = findClockSpot();
@@ -942,8 +941,8 @@
     const time = date.toLocaleTimeString([], {
       hour: "2-digit",
       minute: "2-digit",
-      second: settings.clockSeconds ? "2-digit" : undefined,
-      hour12: settings.clock24 ? false : undefined
+      second: settings.clockFormat === "secs" ? "2-digit" : undefined,
+      hour12: settings.clockFormat === "12"
     });
     const yyyy = date.getFullYear();
     const mm = String(date.getMonth() + 1).padStart(2, "0");
@@ -959,13 +958,17 @@
     pctx.strokeStyle = PAL.water[0];
     pctx.fillStyle = "rgba(173, 218, 209, .84)";
     const x = Math.round(clockSpot.x);
-    const y = Math.round(clockSpot.y + Math.sin(t * 0.9 + clockSpot.bob) * 0.7);
-    pctx.font = `${size}px "Libre Caslon Condensed", Georgia, serif`;
-    pctx.fontKerning = "none";
-    drawClockText(time, x, y);
+    const y = Math.round(clockSpot.y + (settings.clockMovement ? Math.sin(t * 0.9 + clockSpot.bob) * 0.7 : 0));
+    pctx.font = `${size}px "Instrument Serif", Georgia, serif`;
+    pctx.strokeText(time, x, y);
+    pctx.fillText(time, x, y);
     if (settings.clockDate) {
-      pctx.font = `${dateSize}px "Libre Caslon Condensed", Georgia, serif`;
-      drawClockText(dateText, x, y + gap);
+      const timeWidth = pctx.measureText(time).width;
+      const dateX = Math.round(x - timeWidth * 0.5);
+      pctx.textAlign = "left";
+      pctx.font = `${dateSize}px "Instrument Serif", Georgia, serif`;
+      pctx.strokeText(dateText, dateX, y + gap);
+      pctx.fillText(dateText, dateX, y + gap);
     }
     pctx.restore();
   }
@@ -1121,19 +1124,23 @@
     writeSettingsToUrl();
   });
 
-  clockSecondsInput.addEventListener("change", () => {
-    settings.clockSeconds = clockSecondsInput.checked;
-    writeSettingsToUrl();
-  });
-
-  clock24Input.addEventListener("change", () => {
-    settings.clock24 = clock24Input.checked;
+  clockFormatInput.addEventListener("change", () => {
+    settings.clockFormat = clockFormatInput.value;
     writeSettingsToUrl();
   });
 
   clockDateInput.addEventListener("change", () => {
     settings.clockDate = clockDateInput.checked;
     clockSpot = null;
+    writeSettingsToUrl();
+  });
+
+  clockMovementInput.addEventListener("change", () => {
+    settings.clockMovement = clockMovementInput.checked;
+    if (!settings.clockMovement && clockSpot) {
+      clockSpot.vx = 0;
+      clockSpot.vy = 0;
+    }
     writeSettingsToUrl();
   });
 
