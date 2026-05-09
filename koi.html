@@ -80,7 +80,7 @@
   <label>auto-feed <input id="autoFeed" type="checkbox" checked></label>
   <label>clock <input id="clockToggle" type="checkbox"></label>
   <div class="subcontrols" aria-label="clock options">
-    <label>scale <input id="clockScale" type="range" min="0.7" max="1.8" step="0.1" value="1"></label>
+    <label>scale <input id="clockScale" type="range" min="0.9" max="2.7" step="0.1" value="1.6"></label>
     <label>seconds <input id="clockSeconds" type="checkbox"></label>
     <label>24h <input id="clock24" type="checkbox"></label>
     <label>date <input id="clockDate" type="checkbox"></label>
@@ -149,6 +149,7 @@
   let feedBatch = 0;
   let controlsTimer = 0;
   let clockSpot = null;
+  let clockDragging = false;
   let cols = 0;
   let rows = 0;
   let field = new Float32Array(0);
@@ -168,7 +169,7 @@
   const settings = {
     autoFeed: true,
     clock: false,
-    clockScale: 1,
+    clockScale: 1.6,
     clockSeconds: false,
     clock24: false,
     clockDate: false,
@@ -177,6 +178,14 @@
 
   const rand = (a, b) => a + Math.random() * (b - a);
   const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+
+  function pointerToPond(event) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: (event.clientX - rect.left) / scale,
+      y: (event.clientY - rect.top) / scale
+    };
+  }
 
   function mixHex(a, b, t) {
     const av = parseInt(a.slice(1), 16);
@@ -420,6 +429,20 @@
       x: Math.ceil(width * 0.5 + 4),
       y: Math.ceil(height * 0.5 + 4)
     };
+  }
+
+  function clampClockSpot() {
+    if (!clockSpot) return;
+    const bounds = clockBounds();
+    clockSpot.x = clamp(clockSpot.x, bounds.x, W - bounds.x);
+    clockSpot.y = clamp(clockSpot.y, bounds.y, H - bounds.y);
+  }
+
+  function isClockHit(x, y) {
+    if (!settings.clock) return false;
+    if (!clockSpot) clockSpot = findClockSpot();
+    const bounds = clockBounds();
+    return Math.abs(x - clockSpot.x) <= bounds.x && Math.abs(y - clockSpot.y) <= bounds.y;
   }
 
   function buildPads() {
@@ -763,9 +786,7 @@
       clockSpot.y += clockSpot.vy;
       clockSpot.vx *= Math.pow(0.91, dt * 60);
       clockSpot.vy *= Math.pow(0.91, dt * 60);
-      const bounds = clockBounds();
-      clockSpot.x = clamp(clockSpot.x, bounds.x, W - bounds.x);
-      clockSpot.y = clamp(clockSpot.y, bounds.y, H - bounds.y);
+      clampClockSpot();
     }
   }
 
@@ -864,7 +885,7 @@
     pctx.save();
     pctx.textAlign = "center";
     pctx.textBaseline = "middle";
-    pctx.lineWidth = 1;
+    pctx.lineWidth = 2;
     pctx.strokeStyle = PAL.water[0];
     pctx.fillStyle = "rgba(173, 218, 209, .84)";
     const x = Math.round(clockSpot.x);
@@ -1048,14 +1069,47 @@
   controls.addEventListener("pointerdown", (event) => event.stopPropagation());
 
   canvas.addEventListener("pointerdown", (event) => {
-    const rect = canvas.getBoundingClientRect();
-    const x = clamp((event.clientX - rect.left) / scale, 20, W - 20);
-    const y = clamp((event.clientY - rect.top) / scale, 20, H - 20);
+    const pos = pointerToPond(event);
+    if (isClockHit(pos.x, pos.y)) {
+      clockDragging = true;
+      clockSpot.vx = 0;
+      clockSpot.vy = 0;
+      clockSpot.x = pos.x;
+      clockSpot.y = pos.y;
+      clampClockSpot();
+      canvas.setPointerCapture(event.pointerId);
+      event.preventDefault();
+      return;
+    }
+    const x = clamp(pos.x, 20, W - 20);
+    const y = clamp(pos.y, 20, H - 20);
     const now = performance.now();
     dropFeedAt(x, y, now);
     scheduleFeed(now);
     event.preventDefault();
   });
+
+  canvas.addEventListener("pointermove", (event) => {
+    if (!clockDragging || !clockSpot) return;
+    const pos = pointerToPond(event);
+    clockSpot.x = pos.x;
+    clockSpot.y = pos.y;
+    clockSpot.vx = 0;
+    clockSpot.vy = 0;
+    clampClockSpot();
+    event.preventDefault();
+  });
+
+  function stopClockDrag(event) {
+    if (!clockDragging) return;
+    clockDragging = false;
+    if (event.pointerId !== undefined && canvas.hasPointerCapture(event.pointerId)) {
+      canvas.releasePointerCapture(event.pointerId);
+    }
+  }
+
+  canvas.addEventListener("pointerup", stopClockDrag);
+  canvas.addEventListener("pointercancel", stopClockDrag);
 
   requestAnimationFrame(frame);
 })();
