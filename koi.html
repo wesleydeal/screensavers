@@ -238,6 +238,8 @@
   let targetFish = 5;
   let nextSchool = 0;
   let schoolUntil = 0;
+  let schoolTarget = null;
+  let schoolTargetClock = 0;
   let feedBatch = 0;
   let controlsTimer = 0;
   let clockSpot = null;
@@ -660,14 +662,30 @@
     nextFeed = now + rand(10000, 60000);
   }
 
-  function updatePopulation(now) {
+  function updatePopulation(now, dt) {
     targetFish = settings.fishCap;
 
     if (fish.length < targetFish && Math.random() < 0.018) spawnFish(fish.length, true);
 
     if (now >= nextSchool) {
-      if (fish.length >= 8 && Math.random() < 0.55) schoolUntil = now + rand(9000, 19000);
+      if (fish.length >= 5 && Math.random() < 0.40) {
+        schoolUntil = now + rand(8000, 16000);
+        schoolTarget = { x: rand(W * 0.15, W * 0.85), y: rand(H * 0.15, H * 0.85) };
+        schoolTargetClock = 0;
+      } else {
+        schoolUntil = 0;
+        schoolTarget = null;
+      }
       nextSchool = now + rand(17000, 42000);
+    }
+
+    if (schoolTarget) {
+      schoolTargetClock -= dt;
+      if (schoolTargetClock < 0) {
+        const prev = schoolTarget;
+        schoolTarget = { x: clamp(prev.x + rand(-100, 100), 30, W - 30), y: clamp(prev.y + rand(-80, 80), 20, H - 20) };
+        schoolTargetClock = rand(1.5, 3.5);
+      }
     }
   }
 
@@ -695,7 +713,7 @@
 
   function update(dt, now) {
     t += dt;
-    updatePopulation(now);
+    updatePopulation(now, dt);
     if (settings.autoFeed && now >= nextFeed) dropFeed(now);
     if (!settings.autoFeed) nextFeed = now + 10000;
 
@@ -717,7 +735,7 @@
       k.goalClock -= dt;
       const gdx = k.goalX - k.x;
       const gdy = k.goalY - k.y;
-      if (k.goalClock < 0 || gdx * gdx + gdy * gdy < k.len * k.len) {
+      if ((k.goalClock < 0 || gdx * gdx + gdy * gdy < k.len * k.len) && !schoolTarget) {
         const margin = k.len * 1.2;
         k.roamMode = Math.random() < 0.28 ? "mill" : "cross";
         if (k.roamMode === "mill") {
@@ -755,7 +773,7 @@
       }
 
       k.rest -= dt;
-      const resting = k.rest < 0;
+      const resting = k.rest < 0 && !(schoolTarget && !close);
       if (k.rest < -k.restLimit) {
         k.rest = rand(4, 13);
         k.restLimit = rand(0.8, 2.2);
@@ -768,34 +786,18 @@
         k.cruise += (rand(92, 126) - k.cruise) * dt * 0.18;
       }
 
-      if (now < schoolUntil && fish.length >= 8 && !close) {
-        let sx = 0;
-        let sy = 0;
-        let ax = 0;
-        let ay = 0;
-        let count = 0;
-        for (const other of fish) {
-          if (other === k) continue;
-          const dx = other.x - k.x;
-          const dy = other.y - k.y;
-          const d2 = dx * dx + dy * dy;
-          if (d2 < 150 * 150) {
-            sx += other.x;
-            sy += other.y;
-            ax += Math.cos(other.a);
-            ay += Math.sin(other.a);
-            count++;
-          }
-        }
-        if (count) {
-          sx /= count;
-          sy /= count;
-          const cohesion = Math.atan2(sy - k.y, sx - k.x);
-          const alignment = Math.atan2(ay, ax);
-          const schoolTarget = Math.atan2(Math.sin(cohesion) * 0.35 + Math.sin(alignment), Math.cos(cohesion) * 0.35 + Math.cos(alignment));
-          target = Math.atan2(Math.sin(target) * 0.55 + Math.sin(schoolTarget) * 0.45, Math.cos(target) * 0.55 + Math.cos(schoolTarget) * 0.45);
-          k.cruise += (104 - k.cruise) * dt * 0.22;
-        }
+      if (schoolTarget && !close && !resting) {
+        const dx = schoolTarget.x - k.x;
+        const dy = schoolTarget.y - k.y;
+        const d = Math.sqrt(dx * dx + dy * dy) || 1;
+        const toTarget = Math.atan2(dy, dx);
+        const tangent = toTarget + Math.PI * 0.5;
+        const spread = clamp(d / 80, 0, 0.8);
+        const final = Math.atan2(Math.sin(toTarget) * (1 - spread) + Math.sin(tangent) * spread,
+          Math.cos(toTarget) * (1 - spread) + Math.cos(tangent) * spread);
+        target = Math.atan2(Math.sin(target) * 0.3 + Math.sin(final) * 0.7,
+          Math.cos(target) * 0.3 + Math.cos(final) * 0.7);
+        k.cruise += (140 - k.cruise) * dt * 0.3;
       }
 
       let repelX = 0;
