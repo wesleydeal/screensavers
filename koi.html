@@ -94,6 +94,7 @@
   </div>
   <label>lily pads <input id="padSlider" type="range" min="0" max="2" step="0.1" value="1"></label>
   <label>scale <input id="scaleSlider" type="range" min="1" max="10" step="1" value="1"></label>
+  <label>fish <input id="fishSlider" type="range" min="1" max="15" step="1" value="6"></label>
 </div>
 <script>
 (() => {
@@ -109,6 +110,7 @@
   const clockMovementInput = document.getElementById("clockMovement");
   const padSlider = document.getElementById("padSlider");
   const scaleSlider = document.getElementById("scaleSlider");
+  const fishSlider = document.getElementById("fishSlider");
   const ctx = canvas.getContext("2d", { alpha: false });
   const pond = document.createElement("canvas");
   const pctx = pond.getContext("2d", { alpha: false });
@@ -218,6 +220,9 @@
     orange2: "#b74320",
     red: "#8f2823",
     black: "#191822",
+    gold: "#c9a84c",
+    silver: "#b0b8c0",
+    charcoal: "#3a3540",
     pellet: "#b98237",
     pelletHi: "#e0b15d"
   };
@@ -230,7 +235,6 @@
   let t = 0;
   let last = performance.now();
   let nextFeed = 0;
-  let nextPopulation = 0;
   let targetFish = 5;
   let nextSchool = 0;
   let schoolUntil = 0;
@@ -254,6 +258,7 @@
     clockMovement: true,
     padScale: 1,
     scaleOverride: 0,
+    fishCap: 6,
     clockX: null,
     clockY: null
   };
@@ -302,33 +307,50 @@
     const mid = parseColor(scheme.mid);
     const spot = parseColor(scheme.spot);
     const spot2 = parseColor(scheme.spot2);
+    const pal = [base, mid, spot, spot2,
+      [(base[0]+mid[0])>>1,(base[1]+mid[1])>>1,(base[2]+mid[2])>>1],
+      [(spot[0]+spot2[0])>>1,(spot[1]+spot2[1])>>1,(spot[2]+spot2[2])>>1]
+    ];
     const seed = Math.random() * 999;
     const seed2 = seed + 137;
     const seed3 = seed + 293;
+    const s1 = rand(2.4, 4.2), s2 = rand(1.8, 3.5), s3 = rand(3.0, 5.5);
+    const t1 = rand(0.28, 0.42), t2 = rand(0.32, 0.48);
+    const BAYER = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
     for (let py = 0; py < th; py++) {
       for (let px = 0; px < tw; px++) {
         const u = px / tw, v = (py / th - 0.5) * 2;
-        const n1 = fbm(u * 3.2 + seed, v * 2.8 + seed, 4);
-        const n2 = fbm(u * 2.5 + seed2, v * 3.1 + seed2, 3);
-        const n3 = fbm(u * 4.0 + seed3, v * 3.5 + seed3, 3);
+        const n1 = fbm(u * s1 + seed, v * s1 * 0.85 + seed, 4);
+        const n2 = fbm(u * s2 + seed2, v * s2 * 1.1 + seed2, 3);
+        const n3 = fbm(u * s3 + seed3, v * s3 * 0.9 + seed3, 3);
         const edge = Math.abs(v);
         const edgeFade = clamp(1 - edge * 0.5, 0, 1);
         let r = base[0], g = base[1], b = base[2];
-        if (n1 > 0.35) {
-          const t = clamp((n1 - 0.35) * 2.2, 0, 1) * edgeFade;
+        if (n1 > t1) {
+          const t = clamp((n1 - t1) * 2.2, 0, 1) * edgeFade;
           const sc = n3 > 0.45 ? spot2 : spot;
           r = r + (sc[0] - r) * t;
           g = g + (sc[1] - g) * t;
           b = b + (sc[2] - b) * t;
         }
-        if (n2 > 0.40) {
-          const t = clamp((n2 - 0.40) * 2.0, 0, 1) * edgeFade;
+        if (n2 > t2) {
+          const t = clamp((n2 - t2) * 2.0, 0, 1) * edgeFade;
           r = r + (mid[0] - r) * t;
           g = g + (mid[1] - g) * t;
           b = b + (mid[2] - b) * t;
         }
+        const dith = BAYER[(py & 3) * 4 + (px & 3)] / 16 - 0.5;
+        let best = 0, bestD = Infinity;
+        for (let i = 0; i < pal.length; i++) {
+          const dr = r - pal[i][0] + dith * 60;
+          const dg = g - pal[i][1] + dith * 60;
+          const db = b - pal[i][2] + dith * 60;
+          const dd = dr * dr + dg * dg + db * db;
+          if (dd < bestD) { bestD = dd; best = i; }
+        }
+        const pc = pal[best];
         const i = (py * tw + px) * 4;
-        d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255;
+        d[i] = pc[0]; d[i + 1] = pc[1]; d[i + 2] = pc[2]; d[i + 3] = 255;
       }
     }
     ctx.putImageData(img, 0, 0);
@@ -371,6 +393,7 @@
     settings.clockMovement = readBoolParam(params, "movement", settings.clockMovement);
     settings.padScale = readNumberParam(params, "pads", settings.padScale, 0, 2);
     settings.scaleOverride = readNumberParam(params, "scale", settings.scaleOverride, 0, 10);
+    settings.fishCap = readNumberParam(params, "fish", settings.fishCap, 1, 15);
     settings.clockX = readNumberParam(params, "clockX", settings.clockX, 0, 9999);
     settings.clockY = readNumberParam(params, "clockY", settings.clockY, 0, 9999);
 
@@ -382,6 +405,7 @@
     clockMovementInput.checked = settings.clockMovement;
     padSlider.value = String(settings.padScale);
     scaleSlider.value = String(settings.scaleOverride === 0 ? 1 : settings.scaleOverride);
+    fishSlider.value = String(settings.fishCap);
   }
 
   function writeSettingsToUrl() {
@@ -394,6 +418,7 @@
     if (!settings.clockMovement) params.set("movement", "0");
     if (settings.padScale !== 1) params.set("pads", settings.padScale.toFixed(1));
     if (settings.scaleOverride) params.set("scale", String(settings.scaleOverride));
+    if (settings.fishCap !== 6) params.set("fish", String(settings.fishCap));
     if (settings.clockX !== null) params.set("clockX", Math.round(settings.clockX));
     if (settings.clockY !== null) params.set("clockY", Math.round(settings.clockY));
     const query = params.toString();
@@ -459,7 +484,9 @@
       { base: PAL.white, mid: PAL.pearl, spot: PAL.orange, spot2: PAL.orange2, fin: PAL.white },
       { base: PAL.orange, mid: PAL.orange2, spot: PAL.red, spot2: PAL.cream, fin: PAL.orange },
       { base: PAL.cream, mid: PAL.white, spot: PAL.black, spot2: PAL.orange, fin: PAL.cream },
-      { base: PAL.white, mid: PAL.pearl, spot: PAL.black, spot2: PAL.red, fin: PAL.white }
+      { base: PAL.white, mid: PAL.pearl, spot: PAL.black, spot2: PAL.red, fin: PAL.white },
+      { base: PAL.gold, mid: PAL.cream, spot: PAL.charcoal, spot2: PAL.orange, fin: PAL.gold },
+      { base: PAL.silver, mid: PAL.pearl, spot: PAL.charcoal, spot2: PAL.black, fin: PAL.silver }
     ];
     const len = rand(48, 66);
     const side = Math.floor(rand(0, 4));
@@ -517,7 +544,7 @@
       restLimit: rand(0.45, 1.1),
       wake: 0,
       scheme: schemes[i % schemes.length],
-      pattern: Math.random() < 0.12 ? "solid" : Math.random() < 0.45 ? "noise" : "classic",
+      pattern: Math.random() < 0.60 ? "noise" : "classic",
       texture: null
     });
     const tint = k.depth * 0.52;
@@ -634,10 +661,7 @@
   }
 
   function updatePopulation(now) {
-    if (now >= nextPopulation) {
-      targetFish = Math.floor(rand(4, 10.99));
-      nextPopulation = now + rand(22000, 52000);
-    }
+    targetFish = settings.fishCap;
 
     if (fish.length < targetFish && Math.random() < 0.018) spawnFish(fish.length, true);
 
@@ -1197,8 +1221,7 @@
   }
   resize();
   buildPads();
-  targetFish = 6;
-  nextPopulation = performance.now() + rand(14000, 26000);
+  targetFish = settings.fishCap;
   nextSchool = performance.now() + rand(9000, 22000);
   for (let i = 0; i < targetFish; i++) spawnFish(i);
   scheduleFeed(performance.now());
@@ -1269,6 +1292,11 @@
     settings.scaleOverride = v === 1 ? 0 : v;
     resize();
     buildPads();
+    writeSettingsToUrl();
+  });
+
+  fishSlider.addEventListener("input", () => {
+    settings.fishCap = Number(fishSlider.value);
     writeSettingsToUrl();
   });
 
