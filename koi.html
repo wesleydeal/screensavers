@@ -117,10 +117,18 @@
   const fishCvs = document.createElement("canvas");
   const fctx = fishCvs.getContext("2d", { alpha: true });
 
+  let MAX_UPLOADED_RIPPLES = 64;
+  const SOFT_RIPPLE_CAP = 384;
+  const RIPPLE_RETIRE_AGE = 6.0;
+  const RIPPLE_FADE_SPEED = 1.8;
+
   const glCanvas = document.createElement("canvas");
   const gl = glCanvas.getContext("webgl", { alpha: false, antialias: false, preserveDrawingBuffer: true, premultipliedAlpha: false });
   let glProg, glU, glWd, compProg, compU, waterFBO, waterTex, sceneTex, quadBuf;
   if (gl) {
+    const maxFragUniforms = gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS) || 128;
+    MAX_UPLOADED_RIPPLES = Math.max(8, Math.min(128, Math.floor((maxFragUniforms - 32) / 2)));
+
     function makeShader(type, src) {
       const s = gl.createShader(type);
       gl.shaderSource(s, src);
@@ -143,7 +151,7 @@
       "precision highp float;",
       "uniform vec2 uR;",
       "uniform float uT[6];",
-      "uniform vec4 uD[256];",
+      `uniform vec4 uD[${MAX_UPLOADED_RIPPLES * 2}];`,
       "uniform int uN;",
       "uniform vec3 uP0,uP1,uP2,uP3,uP4,uP5,uP6;",
       "uniform vec3 uF;",
@@ -169,7 +177,7 @@
       "return v;}",
       "float ripv(float x,float y){",
       "float v=0.0;",
-      "for(int i=0;i<128;i++){if(i>=uN)break;",
+      `for(int i=0;i<${MAX_UPLOADED_RIPPLES};i++){if(i>=uN)break;`,
       "vec4 w0=uD[i*2],w1=uD[i*2+1];",
       "float wx=w0.x,wy=w0.y,wa=w0.z,wb=w0.w,ws=w1.x,wd=w1.y,wp=w1.z;",
       "float dx=x-wx,dy=(y-wy)*1.55,d2=dx*dx+dy*dy;",
@@ -216,11 +224,12 @@
       "vec2 px=warp(vec2(x+2.,y));",
       "vec2 py=warp(vec2(x,y+2.));",
       "float gx=floor(x),gy=floor(y),cx=gx,cy=gy;",
-      "float h=bgv(p.x,p.y)+micro(p.x,p.y)*.82+ripv(x,y)*.48;",
-      "float hx=cx+1.,hy=cy;",
+      "float bg=bgv(p.x,p.y);",
+      "float md=micro(p.x,p.y);",
+      "float rp=ripv(x,y);",
+      "float h=bg+md*.82+rp*.48;",
       "float hR=bgv(px.x,px.y)+micro(px.x,px.y)*.82+ripv(x+1.,y)*.48,hU=bgv(py.x,py.y)+micro(py.x,py.y)*.82+ripv(x,y+1.)*.48;",
       "float sx=hR-h,sy=hU-h;",
-      "float gm=sqrt(sx*sx+sy*sy);",
       "float d=di(gx,gy)-.5;",
       "float idx=floor((h+1.18+d*.24)*1.72);",
       "if(sx-sy>.44)idx+=2.;if(sx+sy<-.56)idx-=1.;",
@@ -254,7 +263,7 @@
       p: ["uP0","uP1","uP2","uP3","uP4","uP5","uP6"].map(n => gl.getUniformLocation(glProg, n)),
       f: gl.getUniformLocation(glProg, "uF")
     };
-    glWd = new Float32Array(1024);
+    glWd = new Float32Array(MAX_UPLOADED_RIPPLES * 8);
 
     const compFsSrc = [
       "precision highp float;",
@@ -654,7 +663,7 @@
 
   function addWave(x, y, amp, span, decay) {
     waves.push({ x, y, age: 0, amp, span, decay, phase: rand(0, Math.PI * 2), fade: 1, retiring: false });
-    const overflow = waves.length - 384;
+    const overflow = waves.length - SOFT_RIPPLE_CAP;
     for (let i = 0; i < overflow; i++) waves[i].retiring = true;
   }
 
@@ -669,7 +678,7 @@
     gl.useProgram(glProg);
     gl.uniform2f(glU.r, W, H);
     gl.uniform1fv(glU.t, [t*.46,t*.39,t*.24,t*2.9,t*2.35,t*3.3]);
-    const wc = Math.min(waves.length, 128);
+    const wc = Math.min(waves.length, MAX_UPLOADED_RIPPLES);
     const start = Math.max(0, waves.length - wc);
     for (let i = 0; i < wc; i++) {
       const w = waves[start + i];
@@ -941,8 +950,8 @@
 
     for (const w of waves) {
       w.age += dt;
-      if (!w.retiring && w.age * w.decay > 6.0) w.retiring = true;
-      if (w.retiring) w.fade += (0 - w.fade) * dt * 1.8;
+      if (!w.retiring && w.age * w.decay > RIPPLE_RETIRE_AGE) w.retiring = true;
+      if (w.retiring) w.fade += (0 - w.fade) * dt * RIPPLE_FADE_SPEED;
     }
     for (let i = waves.length - 1; i >= 0; i--) {
       if (waves[i].fade < 0.02) waves.splice(i, 1);
@@ -1136,14 +1145,14 @@
         continue;
       }
 
-      const rippleGain = clamp((k.vel - 6) / 50, 0, 1);
-      const ripplePower = rippleGain * rippleGain;
+      const rippleGain = clamp((k.vel - 5) / 45, 0, 1);
+      const ripplePower = Math.pow(rippleGain, 1.35);
       if (!resting && ripplePower > 0.05 && k.wake <= 0) {
         const tailX = k.x - ca * k.len * 0.46;
         const tailY = k.y - sa * k.len * 0.46;
-        addWave(tailX, tailY, 0.64 * ripplePower, 5.4, 0.26);
-        addWave(k.x - sa * k.width * 0.8, k.y + ca * k.width * 0.8, 0.22 * ripplePower, 4.0, 0.36);
-        addWave(k.x + sa * k.width * 0.8, k.y - ca * k.width * 0.8, 0.22 * ripplePower, 4.0, 0.36);
+        addWave(tailX, tailY, 0.88 * ripplePower, 5.4, 0.26);
+        addWave(k.x - sa * k.width * 0.8, k.y + ca * k.width * 0.8, 0.30 * ripplePower, 4.0, 0.36);
+        addWave(k.x + sa * k.width * 0.8, k.y - ca * k.width * 0.8, 0.30 * ripplePower, 4.0, 0.36);
         k.wake = rand(0.18, 0.30) + (1 - ripplePower) * 0.24;
       }
 
