@@ -113,37 +113,94 @@
   const fishSlider = document.getElementById("fishSlider");
   const ctx = canvas.getContext("2d", { alpha: false });
   const pond = document.createElement("canvas");
-  const pctx = pond.getContext("2d", { alpha: false });
+  const pctx = pond.getContext("2d", { alpha: true });
+  const fishCvs = document.createElement("canvas");
+  const fctx = fishCvs.getContext("2d", { alpha: true });
 
   const glCanvas = document.createElement("canvas");
   const gl = glCanvas.getContext("webgl", { alpha: false, antialias: false, preserveDrawingBuffer: true, premultipliedAlpha: false });
-  let glProg, glU, glWd;
+  let glProg, glU, glWd, compProg, compU, waterFBO, waterTex, sceneTex, quadBuf;
   if (gl) {
-    const vs = gl.createShader(gl.VERTEX_SHADER);
-    gl.shaderSource(vs, "attribute vec2 a;void main(){gl_Position=vec4(a,0,1);}");
-    gl.compileShader(vs);
-    if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) console.error("VS:", gl.getShaderInfoLog(vs));
-    const fsSrc = [
+    function makeShader(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(type === gl.VERTEX_SHADER ? "VS" : "FS", gl.getShaderInfoLog(s));
+      return s;
+    }
+    function makeProgram(vs, fs) {
+      const p = gl.createProgram();
+      gl.attachShader(p, vs);
+      gl.attachShader(p, fs);
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error("LINK:", gl.getProgramInfoLog(p));
+      return p;
+    }
+    const vsSrc = "attribute vec2 a;void main(){gl_Position=vec4(a,0,1);}";
+    const sharedVs = makeShader(gl.VERTEX_SHADER, vsSrc);
+
+    const waterFsSrc = [
       "precision highp float;",
       "uniform vec2 uR;",
       "uniform float uT[6];",
-      "uniform vec4 uD[98];",
+      "uniform vec4 uD[256];",
       "uniform int uN;",
       "uniform vec3 uP0,uP1,uP2,uP3,uP4,uP5,uP6;",
       "uniform vec3 uF;",
-      "float wv(float x,float y){",
-      "float l=sin(x*.02+uT[0])*.46+cos(y*.025-uT[1])*.38+sin((x-y)*.014+uT[2])*.28;",
-      "float h=sin(x*.28+y*.1+uT[3])*.28+cos(y*.25-x*.08-uT[4])*.23+sin((x+y)*.36+uT[5])*.13;",
-      "float v=l+h;",
-      "for(int i=0;i<56;i++){if(i>=uN)break;",
+      "float hash(float n);",
+      "float n2d(float x,float y);",
+      "float bgv(float x,float y){",
+      "float n1=n2d(x*.012+uT[0]*.03,y*.012-uT[1]*.03)*2.-1.;",
+      "float n2=n2d(x*.021-uT[2]*.02,y*.021+uT[3]*.02)*2.-1.;",
+      "float n3=n2d(x*.034+uT[4]*.015,y*.034-uT[5]*.015)*2.-1.;",
+      "float n4=n2d(x*.071+uT[0]*.012,y*.071-uT[1]*.012)*2.-1.;",
+      "float n5=n2d(x*.113-uT[2]*.010,y*.113+uT[3]*.010)*2.-1.;",
+      "float v=0.0;",
+      "v+=sin(x*.022+y*.013+uT[0]*.65+n1*.7)*.12;",
+      "v+=sin(x*.031+y*.018+uT[1]*.55+n2*.6)*.09;",
+      "v+=sin(x*.043+y*.025+uT[2]*.45+n1*.5)*.07;",
+      "v+=sin(x*.015-y*.011+uT[3]*.42+n3*.4)*.06;",
+      "v+=sin(x*.057-y*.017+uT[4]*.32+n2*.35)*.05;",
+      "v+=sin(x*.008+y*.004+uT[5]*.25+n3*.3)*.04;",
+      "v+=sin(x*.089+y*.047+uT[0]*1.15+n4*.7)*.11;",
+      "v+=sin(x*.132-y*.063+uT[1]*.95+n5*.7)*.08;",
+      "v+=sin(x*.177+y*.091+uT[2]*.72+n4*.9)*.06;",
+      "v+=sin(x*.241-y*.137+uT[3]*.48+n5*.55)*.04;",
+      "return v;}",
+      "float ripv(float x,float y){",
+      "float v=0.0;",
+      "for(int i=0;i<128;i++){if(i>=uN)break;",
       "vec4 w0=uD[i*2],w1=uD[i*2+1];",
       "float wx=w0.x,wy=w0.y,wa=w0.z,wb=w0.w,ws=w1.x,wd=w1.y,wp=w1.z;",
-      "float dx=x-wx,dy=(y-wy)*1.55,r=wa*(18.+ws*3.),b=ws*5.5,d2=dx*dx+dy*dy;",
-      "float n=max(0.,r-b),o=r+b;",
+      "float dx=x-wx,dy=(y-wy)*1.55,d2=dx*dx+dy*dy;",
+      "float r=wa*(10.5+ws*2.0),b=ws*3.9,n=max(0.,r-b),o=r+b;",
       "if(d2<n*n||d2>o*o)continue;",
-      "float d=sqrt(d2),li=max(0.,1.-wa*wd),f=exp(-abs(d-r)/ws)*li*li;",
+      "float d=sqrt(d2);",
+      "float birth=smoothstep(0.0,.32,wa);",
+      "float ageFade=1.0-smoothstep(1.0+wd*.4,3.8+wd*.9,wa);",
+      "float life=birth*ageFade*ageFade;",
+      "float spread=exp(-d*.017);",
+      "float f=exp(-abs(d-r)/(ws*1.22))*life*spread;",
       "v+=sin((d-r)*.82+wp)*f*wb;}",
       "return v;}",
+      "float hash(float n){return fract(sin(n)*43758.5453);}",
+      "float n2d(float x,float y){float ix=floor(x),iy=floor(y);float fx=fract(x),fy=fract(y);",
+      "fx=fx*fx*(3.0-2.0*fx);fy=fy*fy*(3.0-2.0*fy);",
+      "float a=hash(ix+iy*57.0),b=hash(ix+1.0+iy*57.0),c=hash(ix+(iy+1.0)*57.0),d=hash(ix+1.0+(iy+1.0)*57.0);",
+      "return mix(mix(a,b,fx),mix(c,d,fx),fy);}",
+      "float micro(float x,float y){",
+      "float v=0.0;v+=n2d(x*.14+uT[0]*1.6,y*.14+uT[1]*1.2)*.08;",
+      "v+=n2d(x*.28-uT[2]*1.8,y*.28+uT[3]*1.4)*.055;",
+      "v+=n2d(x*.46+uT[4]*2.1,y*.46-uT[5]*1.7)*.04;",
+      "v+=n2d(x*.78-uT[1]*2.7,y*.78+uT[2]*2.2)*.028;return v;}",
+      "vec2 warp(vec2 p){",
+      "float a=n2d(p.x*.004+uT[0]*.02,p.y*.004-uT[1]*.02)*2.-1.;",
+      "float b=n2d(p.x*.006-uT[2]*.018,p.y*.006+uT[3]*.018)*2.-1.;",
+      "float c=n2d(p.x*.0018+uT[4]*.03,p.y*.0018-uT[5]*.03)*2.-1.;",
+      "p+=vec2(a,b)*1.0;",
+      "float r=c*.06;",
+      "mat2 m=mat2(cos(r),-sin(r),sin(r),cos(r));",
+      "return m*p;}",
       "vec3 getP(float i){",
       "if(i<.5)return uP0;if(i<1.5)return uP1;if(i<2.5)return uP2;",
       "if(i<3.5)return uP3;if(i<4.5)return uP4;if(i<5.5)return uP5;return uP6;}",
@@ -155,33 +212,37 @@
       "return m<.5?.94:m<1.5?.44:m<2.5?.81:.31;}",
       "void main(){",
       "vec2 c=gl_FragCoord.xy;float x=c.x,y=float(uR.y)-c.y;",
-      "float gx=floor(x/2.),gy=floor(y/2.),cx=gx*2.,cy=gy*2.;",
-      "float h=wv(cx,cy),sx=wv(cx+2.,cy)-h,sy=wv(cx,cy+2.)-h;",
+      "vec2 p=warp(vec2(x,y));",
+      "vec2 px=warp(vec2(x+2.,y));",
+      "vec2 py=warp(vec2(x,y+2.));",
+      "float gx=floor(x),gy=floor(y),cx=gx,cy=gy;",
+      "float h=bgv(p.x,p.y)+micro(p.x,p.y)*.82+ripv(x,y)*.48;",
+      "float hx=cx+1.,hy=cy;",
+      "float hR=bgv(px.x,px.y)+micro(px.x,px.y)*.82+ripv(x+1.,y)*.48,hU=bgv(py.x,py.y)+micro(py.x,py.y)*.82+ripv(x,y+1.)*.48;",
+      "float sx=hR-h,sy=hU-h;",
+      "float gm=sqrt(sx*sx+sy*sy);",
       "float d=di(gx,gy)-.5;",
-      "float idx=floor((h+1.12+d*.3)*1.85);",
+      "float idx=floor((h+1.18+d*.24)*1.72);",
       "if(sx-sy>.44)idx+=2.;if(sx+sy<-.56)idx-=1.;",
       "idx=clamp(idx,0.,6.);vec3 col=getP(idx);",
-      "float mx=mod(x-2.,4.),my=mod(y-2.,4.);",
-      "if(my<1.){float hx=x-mx;",
-      "float hh=wv(hx,y),hr=wv(hx+2.,y),hl=wv(hx-2.,y),hd=wv(hx,y+2.),hu=wv(hx,y-2.);",
+      "float mx=mod(x,4.),my=mod(y,4.);",
+      "if(my<1.){float hhx=x-mx;",
+      "vec2 hp=warp(vec2(hhx,y));",
+      "vec2 hpr=warp(vec2(hhx+1.,y)),hpl=warp(vec2(hhx-1.,y));",
+      "vec2 hpd=warp(vec2(hhx,y+1.)),hpu=warp(vec2(hhx,y-1.));",
+      "float hh=bgv(hp.x,hp.y)+micro(hp.x,hp.y)*.82+ripv(hhx,y)*.48;",
+      "float hr=bgv(hpr.x,hpr.y)+micro(hpr.x,hpr.y)*.82+ripv(hhx+1.,y)*.48,hl=bgv(hpl.x,hpl.y)+micro(hpl.x,hpl.y)*.82+ripv(hhx-1.,y)*.48;",
+      "float hd=bgv(hpd.x,hpd.y)+micro(hpd.x,hpd.y)*.82+ripv(hhx,y+1.)*.48,hu=bgv(hpu.x,hpu.y)+micro(hpu.x,hpu.y)*.82+ripv(hhx,y-1.)*.48;",
       "float gs=(hr-hl)*.9-(hd-hu)*.5+hh*.18;",
       "if(gs>.72&&mx<(gs>1.08?5.:3.))col=gs>1.05?uF:uP6;",
       "else if(gs<-.92&&mx<4.)col=uP0;}",
-      "gl_FragColor=vec4(col,1.);}"
+      "gl_FragColor=vec4(col,h);}"
     ].join("\n");
-    const fs = gl.createShader(gl.FRAGMENT_SHADER);
-    gl.shaderSource(fs, fsSrc);
-    gl.compileShader(fs);
-    if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) console.error("FS:", gl.getShaderInfoLog(fs));
-    glProg = gl.createProgram();
-    gl.attachShader(glProg, vs);
-    gl.attachShader(glProg, fs);
-    gl.linkProgram(glProg);
-    if (!gl.getProgramParameter(glProg, gl.LINK_STATUS)) console.error("LINK:", gl.getProgramInfoLog(glProg));
+    glProg = makeProgram(sharedVs, makeShader(gl.FRAGMENT_SHADER, waterFsSrc));
     gl.useProgram(glProg);
     const aLoc = gl.getAttribLocation(glProg, "a");
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    quadBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(aLoc);
     gl.vertexAttribPointer(aLoc, 2, gl.FLOAT, false, 0, 0);
@@ -193,7 +254,49 @@
       p: ["uP0","uP1","uP2","uP3","uP4","uP5","uP6"].map(n => gl.getUniformLocation(glProg, n)),
       f: gl.getUniformLocation(glProg, "uF")
     };
-    glWd = new Float32Array(392);
+    glWd = new Float32Array(1024);
+
+    const compFsSrc = [
+      "precision highp float;",
+      "uniform sampler2D uWater;",
+      "uniform sampler2D uScene;",
+      "uniform vec2 uR;",
+      "void main(){",
+      "vec2 c=gl_FragCoord.xy;",
+      "vec2 uv=c/uR;",
+      "float tx=2.0/uR.x,ty=2.0/uR.y;",
+      "float hL=texture2D(uWater,vec2(uv.x-tx,uv.y)).a;",
+      "float hR=texture2D(uWater,vec2(uv.x+tx,uv.y)).a;",
+      "float hU=texture2D(uWater,vec2(uv.x,uv.y+ty)).a;",
+      "float hD=texture2D(uWater,vec2(uv.x,uv.y-ty)).a;",
+      "vec2 distort=vec2((hL-hR)*5.0,(hU-hD)*5.0);",
+      "vec2 suv=clamp(uv+distort/uR,0.0,1.0);",
+      "suv.y=1.0-suv.y;",
+      "vec3 w=texture2D(uWater,uv).rgb;",
+      "vec3 s=texture2D(uScene,suv).rgb;",
+      "float sa=texture2D(uScene,suv).a;",
+      "float h=texture2D(uWater,uv).a;",
+      "vec3 col=mix(w,s,sa);",
+      "gl_FragColor=vec4(col,1.0);}"
+    ].join("\n");
+    compProg = makeProgram(sharedVs, makeShader(gl.FRAGMENT_SHADER, compFsSrc));
+    const caLoc = gl.getAttribLocation(compProg, "a");
+    gl.useProgram(compProg);
+    gl.enableVertexAttribArray(caLoc);
+    gl.vertexAttribPointer(caLoc, 2, gl.FLOAT, false, 0, 0);
+    compU = {
+      water: gl.getUniformLocation(compProg, "uWater"),
+      scene: gl.getUniformLocation(compProg, "uScene"),
+      r: gl.getUniformLocation(compProg, "uR")
+    };
+    waterTex = gl.createTexture();
+    sceneTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    waterFBO = null;
   }
 
   function hexRGB(hex) {
@@ -529,33 +632,57 @@
     canvas.height = Math.ceil(innerHeight);
     pond.width = W;
     pond.height = H;
-    if (gl) { glCanvas.width = W; glCanvas.height = H; }
+    fishCvs.width = W;
+    fishCvs.height = H;
+    if (gl) {
+      glCanvas.width = W;
+      glCanvas.height = H;
+      if (waterFBO) gl.deleteFramebuffer(waterFBO);
+      gl.bindTexture(gl.TEXTURE_2D, waterTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      waterFBO = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, waterFBO);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, waterTex, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
     clockSpot = null;
   }
 
   function addWave(x, y, amp, span, decay) {
-    waves.push({ x, y, age: 0, amp, span, decay, phase: rand(0, Math.PI * 2) });
-    if (waves.length > 56) waves.shift();
+    waves.push({ x, y, age: 0, amp, span, decay, phase: rand(0, Math.PI * 2), fade: 1, retiring: false });
+    const overflow = waves.length - 384;
+    for (let i = 0; i < overflow; i++) waves[i].retiring = true;
   }
 
   function drawWater() {
     if (!gl) return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, waterFBO);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, null);
     gl.viewport(0, 0, W, H);
     gl.useProgram(glProg);
     gl.uniform2f(glU.r, W, H);
     gl.uniform1fv(glU.t, [t*.46,t*.39,t*.24,t*2.9,t*2.35,t*3.3]);
-    const wc = Math.min(waves.length, 56);
+    const wc = Math.min(waves.length, 128);
+    const start = Math.max(0, waves.length - wc);
     for (let i = 0; i < wc; i++) {
+      const w = waves[start + i];
       const j = i * 8;
-      glWd[j] = waves[i].x; glWd[j + 1] = waves[i].y;
-      glWd[j + 2] = waves[i].age; glWd[j + 3] = waves[i].amp;
-      glWd[j + 4] = waves[i].span; glWd[j + 5] = waves[i].decay;
-      glWd[j + 6] = waves[i].phase; glWd[j + 7] = 0;
+      glWd[j] = w.x; glWd[j + 1] = w.y;
+      glWd[j + 2] = w.age; glWd[j + 3] = w.amp * w.fade;
+      glWd[j + 4] = w.span; glWd[j + 5] = w.decay;
+      glWd[j + 6] = w.phase; glWd[j + 7] = 0;
     }
     gl.uniform4fv(glU.d, glWd);
     gl.uniform1i(glU.n, wc);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    pctx.drawImage(glCanvas, 0, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
   function drawWaterVeil() {}
@@ -812,9 +939,13 @@
     if (settings.autoFeed && now >= nextFeed) dropFeed(now);
     if (!settings.autoFeed) nextFeed = now + 10000;
 
-    for (const w of waves) w.age += dt;
+    for (const w of waves) {
+      w.age += dt;
+      if (!w.retiring && w.age * w.decay > 6.0) w.retiring = true;
+      if (w.retiring) w.fade += (0 - w.fade) * dt * 1.8;
+    }
     for (let i = waves.length - 1; i >= 0; i--) {
-      if (waves[i].age * waves[i].decay > 1.08) waves.splice(i, 1);
+      if (waves[i].fade < 0.02) waves.splice(i, 1);
     }
 
     for (const pellet of pellets) {
@@ -1005,13 +1136,15 @@
         continue;
       }
 
-      if (k.wake <= 0) {
+      const rippleGain = clamp((k.vel - 6) / 50, 0, 1);
+      const ripplePower = rippleGain * rippleGain;
+      if (!resting && ripplePower > 0.05 && k.wake <= 0) {
         const tailX = k.x - ca * k.len * 0.46;
         const tailY = k.y - sa * k.len * 0.46;
-        addWave(tailX, tailY, 0.64, 5.4, 0.26);
-        addWave(k.x - sa * k.width * 0.8, k.y + ca * k.width * 0.8, 0.22, 4.0, 0.36);
-        addWave(k.x + sa * k.width * 0.8, k.y - ca * k.width * 0.8, 0.22, 4.0, 0.36);
-        k.wake = rand(0.28, 0.44);
+        addWave(tailX, tailY, 0.64 * ripplePower, 5.4, 0.26);
+        addWave(k.x - sa * k.width * 0.8, k.y + ca * k.width * 0.8, 0.22 * ripplePower, 4.0, 0.36);
+        addWave(k.x + sa * k.width * 0.8, k.y - ca * k.width * 0.8, 0.22 * ripplePower, 4.0, 0.36);
+        k.wake = rand(0.18, 0.30) + (1 - ripplePower) * 0.24;
       }
 
       for (let i = pellets.length - 1; i >= 0; i--) {
@@ -1054,13 +1187,13 @@
     }
   }
 
-  function poly(points, color) {
-    pctx.fillStyle = color;
-    pctx.beginPath();
-    pctx.moveTo(Math.round(points[0][0]), Math.round(points[0][1]));
-    for (let i = 1; i < points.length; i++) pctx.lineTo(Math.round(points[i][0]), Math.round(points[i][1]));
-    pctx.closePath();
-    pctx.fill();
+  function poly(points, color, c) {
+    c.fillStyle = color;
+    c.beginPath();
+    c.moveTo(Math.round(points[0][0]), Math.round(points[0][1]));
+    for (let i = 1; i < points.length; i++) c.lineTo(Math.round(points[i][0]), Math.round(points[i][1]));
+    c.closePath();
+    c.fill();
   }
 
   function drawPad(p) {
@@ -1209,30 +1342,30 @@
       bot.unshift([u * L, w * Wd + bend]);
     }
 
-    pctx.save();
-    pctx.translate(Math.round(k.x), Math.round(k.y));
-    pctx.rotate(k.a);
+    fctx.save();
+    fctx.translate(Math.round(k.x), Math.round(k.y));
+    fctx.rotate(k.a);
 
-    pctx.fillStyle = "rgba(4, 19, 29, .32)";
-    pctx.beginPath();
-    pctx.ellipse(0, 3, L * 0.52, Wd * 0.9, 0, 0, Math.PI * 2);
-    pctx.fill();
+    fctx.fillStyle = "rgba(4, 19, 29, .32)";
+    fctx.beginPath();
+    fctx.ellipse(0, 3, L * 0.52, Wd * 0.9, 0, 0, Math.PI * 2);
+    fctx.fill();
 
-    poly([pt(-0.48, 0.02), pt(-0.72, -0.72), pt(-0.60, -0.03), pt(-0.72, 0.72)], s.fin);
-    poly([pt(-0.52, 0.00), pt(-0.78, -0.42), pt(-0.67, 0.00), pt(-0.78, 0.42)], s.spot);
-    poly([pt(-0.04, -0.68), pt(-0.28, -1.34 - wig * 0.22), pt(-0.18, -0.18)], s.fin);
-    poly([pt(-0.04, 0.68), pt(-0.28, 1.34 + wig * 0.22), pt(-0.18, 0.18)], s.fin);
+    poly([pt(-0.48, 0.02), pt(-0.72, -0.72), pt(-0.60, -0.03), pt(-0.72, 0.72)], s.fin, fctx);
+    poly([pt(-0.52, 0.00), pt(-0.78, -0.42), pt(-0.67, 0.00), pt(-0.78, 0.42)], s.spot, fctx);
+    poly([pt(-0.04, -0.68), pt(-0.28, -1.34 - wig * 0.22), pt(-0.18, -0.18)], s.fin, fctx);
+    poly([pt(-0.04, 0.68), pt(-0.28, 1.34 + wig * 0.22), pt(-0.18, 0.18)], s.fin, fctx);
 
-    poly(top.concat(bot), PAL.dark);
+    poly(top.concat(bot), PAL.dark, fctx);
     const insetTop = top.map(([x, y]) => [x * 0.985 + L * 0.004, y * 0.86]);
     const insetBot = bot.map(([x, y]) => [x * 0.985 + L * 0.004, y * 0.86]);
-    poly(insetTop.concat(insetBot), s.base);
+    poly(insetTop.concat(insetBot), s.base, fctx);
 
     if (k.pattern === "classic") {
-      poly([pt(0.12, -0.54), pt(0.37, -0.32), pt(0.42, 0.22), pt(0.05, 0.50), pt(-0.03, 0.05)], s.mid);
-      poly([pt(-0.24, -0.48), pt(-0.02, -0.42), pt(0.04, 0.22), pt(-0.18, 0.50), pt(-0.32, 0.04)], s.spot);
-      poly([pt(-0.46, -0.20), pt(-0.28, -0.30), pt(-0.20, 0.24), pt(-0.42, 0.34)], s.spot2);
-      poly([pt(0.22, -0.44), pt(0.45, -0.20), pt(0.35, 0.08), pt(0.16, 0.02)], s.spot);
+      poly([pt(0.12, -0.54), pt(0.37, -0.32), pt(0.42, 0.22), pt(0.05, 0.50), pt(-0.03, 0.05)], s.mid, fctx);
+      poly([pt(-0.24, -0.48), pt(-0.02, -0.42), pt(0.04, 0.22), pt(-0.18, 0.50), pt(-0.32, 0.04)], s.spot, fctx);
+      poly([pt(-0.46, -0.20), pt(-0.28, -0.30), pt(-0.20, 0.24), pt(-0.42, 0.34)], s.spot2, fctx);
+      poly([pt(0.22, -0.44), pt(0.45, -0.20), pt(0.35, 0.08), pt(0.16, 0.02)], s.spot, fctx);
     } else if (k.texture) {
       const tw = k.texture.width, th = k.texture.height;
       const tdata = k.texture._pixels;
@@ -1249,12 +1382,12 @@
         }
         return 0;
       }
-      pctx.save();
-      pctx.beginPath();
-      for (const [x, y] of insetTop) pctx.lineTo(x, y);
-      for (const [x, y] of insetBot) pctx.lineTo(x, y);
-      pctx.closePath();
-      pctx.clip();
+      fctx.save();
+      fctx.beginPath();
+      for (const [x, y] of insetTop) fctx.lineTo(x, y);
+      for (const [x, y] of insetBot) fctx.lineTo(x, y);
+      fctx.closePath();
+      fctx.clip();
       for (let ty = 0; ty < th; ty += res) {
         for (let tx = 0; tx < tw; tx += res) {
           const u = tx / tw * 1.02 - 0.50;
@@ -1263,18 +1396,18 @@
           const pi = (ty * tw + tx) * 4;
           const r = tdata[pi], g = tdata[pi + 1], b = tdata[pi + 2];
           const p = pt(u, v);
-          pctx.fillStyle = `rgb(${r},${g},${b})`;
-          pctx.fillRect(Math.round(p[0]), Math.round(p[1]), res, res);
+          fctx.fillStyle = `rgb(${r},${g},${b})`;
+          fctx.fillRect(Math.round(p[0]), Math.round(p[1]), res, res);
         }
       }
-      pctx.restore();
+      fctx.restore();
     }
 
-    pctx.fillStyle = PAL.black;
-    pctx.fillRect(Math.round(L * 0.43), Math.round(-Wd * 0.32), 3, 3);
-    pctx.fillRect(Math.round(L * 0.43), Math.round(Wd * 0.17), 3, 3);
+    fctx.fillStyle = PAL.black;
+    fctx.fillRect(Math.round(L * 0.43), Math.round(-Wd * 0.32), 3, 3);
+    fctx.fillRect(Math.round(L * 0.43), Math.round(Wd * 0.17), 3, 3);
 
-    pctx.restore();
+    fctx.restore();
   }
 
   function drawPellet(p) {
@@ -1295,19 +1428,45 @@
 
   function draw() {
     drawWater();
+    fctx.clearRect(0, 0, W, H);
     fishDraw.length = fish.length;
     for (let i = 0; i < fish.length; i++) fishDraw[i] = fish[i];
     fishDraw.sort((a, b) => b.depth - a.depth);
     for (const k of fishDraw) drawFish(k);
+
+    if (gl) {
+      gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, fishCvs);
+      gl.viewport(0, 0, W, H);
+      gl.useProgram(compProg);
+      gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+      const caLoc = gl.getAttribLocation(compProg, "a");
+      gl.enableVertexAttribArray(caLoc);
+      gl.vertexAttribPointer(caLoc, 2, gl.FLOAT, false, 0, 0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, waterTex);
+      gl.uniform1i(compU.water, 0);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+      gl.uniform1i(compU.scene, 1);
+      gl.uniform2f(compU.r, W, H);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(glCanvas, 0, 0, W * scale, H * scale);
+    } else {
+      ctx.imageSmoothingEnabled = false;
+      ctx.fillStyle = PAL.water[0];
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(fishCvs, 0, 0, W * scale, H * scale);
+    }
+
+    pctx.clearRect(0, 0, W, H);
     drawWaterVeil();
     for (const p of pads) drawPad(p);
     drawClock();
     for (const p of pellets) drawPellet(p);
     for (const p of pops) drawPop(p);
-
     ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = PAL.water[0];
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(pond, 0, 0, W * scale, H * scale);
   }
 
