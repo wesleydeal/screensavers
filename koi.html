@@ -261,6 +261,80 @@
   const rand = (a, b) => a + Math.random() * (b - a);
   const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 
+  function valueNoise(x, y) {
+    const ix = Math.floor(x), iy = Math.floor(y);
+    const fx = x - ix, fy = y - iy;
+    const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    const hash = (a, b) => { const n = (a | 0) * 1597 + (b | 0) * 51749; return ((n << 13) ^ n) & 0x7fffffff; };
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const n00 = (hash(ix, iy) & 0xffff) / 0xffff;
+    const n10 = (hash(ix + 1, iy) & 0xffff) / 0xffff;
+    const n01 = (hash(ix, iy + 1) & 0xffff) / 0xffff;
+    const n11 = (hash(ix + 1, iy + 1) & 0xffff) / 0xffff;
+    return lerp(lerp(n00, n10, sx), lerp(n01, n11, sx), sy);
+  }
+
+  function fbm(x, y, octaves) {
+    let v = 0, a = 0.5, f = 1;
+    for (let i = 0; i < octaves; i++) { v += a * valueNoise(x * f, y * f); a *= 0.5; f *= 2.1; }
+    return v;
+  }
+
+  function hexToRGB(hex) {
+    const v = parseInt(hex.slice(1), 16);
+    return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+  }
+
+  function parseColor(c) {
+    if (c.startsWith("#")) return hexToRGB(c);
+    const m = c.match(/(\d+)/g);
+    return m ? [+m[0], +m[1], +m[2]] : [0, 0, 0];
+  }
+
+  function generateKoiTexture(scheme) {
+    const tw = 64, th = 32;
+    const c = document.createElement("canvas");
+    c.width = tw; c.height = th;
+    const ctx = c.getContext("2d");
+    const img = ctx.createImageData(tw, th);
+    const d = img.data;
+    const base = parseColor(scheme.base);
+    const mid = parseColor(scheme.mid);
+    const spot = parseColor(scheme.spot);
+    const spot2 = parseColor(scheme.spot2);
+    const seed = Math.random() * 999;
+    const seed2 = seed + 137;
+    const seed3 = seed + 293;
+    for (let py = 0; py < th; py++) {
+      for (let px = 0; px < tw; px++) {
+        const u = px / tw, v = (py / th - 0.5) * 2;
+        const n1 = fbm(u * 3.2 + seed, v * 2.8 + seed, 4);
+        const n2 = fbm(u * 2.5 + seed2, v * 3.1 + seed2, 3);
+        const n3 = fbm(u * 4.0 + seed3, v * 3.5 + seed3, 3);
+        const edge = Math.abs(v);
+        const edgeFade = clamp(1 - edge * 0.5, 0, 1);
+        let r = base[0], g = base[1], b = base[2];
+        if (n1 > 0.35) {
+          const t = clamp((n1 - 0.35) * 2.2, 0, 1) * edgeFade;
+          const sc = n3 > 0.45 ? spot2 : spot;
+          r = r + (sc[0] - r) * t;
+          g = g + (sc[1] - g) * t;
+          b = b + (sc[2] - b) * t;
+        }
+        if (n2 > 0.40) {
+          const t = clamp((n2 - 0.40) * 2.0, 0, 1) * edgeFade;
+          r = r + (mid[0] - r) * t;
+          g = g + (mid[1] - g) * t;
+          b = b + (mid[2] - b) * t;
+        }
+        const i = (py * tw + px) * 4;
+        d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  }
+
   function pointerToPond(event) {
     const rect = canvas.getBoundingClientRect();
     return {
@@ -442,7 +516,9 @@
       rest: rand(10, 24),
       restLimit: rand(0.45, 1.1),
       wake: 0,
-      scheme: schemes[i % schemes.length]
+      scheme: schemes[i % schemes.length],
+      pattern: Math.random() < 0.12 ? "solid" : Math.random() < 0.45 ? "noise" : "classic",
+      texture: null
     });
     const tint = k.depth * 0.52;
     k.drawScheme = {
@@ -452,6 +528,9 @@
       spot2: mixHex(k.scheme.spot2, PAL.water[3], tint * 0.85),
       fin: mixHex(k.scheme.fin, PAL.water[5], tint)
     };
+    if (k.pattern === "noise") {
+      k.texture = generateKoiTexture(k.drawScheme);
+    }
   }
 
   function spawnFish(i, fromEdge = false) {
@@ -1017,15 +1096,50 @@
     const insetTop = top.map(([x, y]) => [x * 0.985 + L * 0.004, y * 0.86]);
     const insetBot = bot.map(([x, y]) => [x * 0.985 + L * 0.004, y * 0.86]);
     poly(insetTop.concat(insetBot), s.base);
-    poly([pt(0.12, -0.54), pt(0.37, -0.32), pt(0.42, 0.22), pt(0.05, 0.50), pt(-0.03, 0.05)], s.mid);
-    poly([pt(-0.24, -0.48), pt(-0.02, -0.42), pt(0.04, 0.22), pt(-0.18, 0.50), pt(-0.32, 0.04)], s.spot);
-    poly([pt(-0.46, -0.20), pt(-0.28, -0.30), pt(-0.20, 0.24), pt(-0.42, 0.34)], s.spot2);
-    poly([pt(0.22, -0.44), pt(0.45, -0.20), pt(0.35, 0.08), pt(0.16, 0.02)], s.spot);
 
-    pctx.fillStyle = "rgba(255,255,255,.38)";
-    pctx.fillRect(Math.round(-L * 0.05), Math.round(-Wd * 0.62), Math.round(L * 0.30), 2);
-    pctx.fillStyle = "rgba(4, 19, 29, .22)";
-    pctx.fillRect(Math.round(-L * 0.30), Math.round(Wd * 0.48), Math.round(L * 0.42), 2);
+    if (k.pattern === "classic") {
+      poly([pt(0.12, -0.54), pt(0.37, -0.32), pt(0.42, 0.22), pt(0.05, 0.50), pt(-0.03, 0.05)], s.mid);
+      poly([pt(-0.24, -0.48), pt(-0.02, -0.42), pt(0.04, 0.22), pt(-0.18, 0.50), pt(-0.32, 0.04)], s.spot);
+      poly([pt(-0.46, -0.20), pt(-0.28, -0.30), pt(-0.20, 0.24), pt(-0.42, 0.34)], s.spot2);
+      poly([pt(0.22, -0.44), pt(0.45, -0.20), pt(0.35, 0.08), pt(0.16, 0.02)], s.spot);
+    } else if (k.texture) {
+      const tw = k.texture.width, th = k.texture.height;
+      const tctx = k.texture.getContext("2d");
+      const tdata = tctx.getImageData(0, 0, tw, th).data;
+      const res = 4;
+      const profileU = [-0.50, -0.36, -0.18, 0.04, 0.25, 0.42, 0.52];
+      const profileW = [0.10, 0.46, 0.88, 1.00, 0.83, 0.56, 0.18];
+      function bodyWidth(u) {
+        if (u < profileU[0] || u > profileU[profileU.length - 1]) return 0;
+        for (let i = 0; i < profileU.length - 1; i++) {
+          if (u <= profileU[i + 1]) {
+            const t = (u - profileU[i]) / (profileU[i + 1] - profileU[i]);
+            return profileW[i] + (profileW[i + 1] - profileW[i]) * t;
+          }
+        }
+        return 0;
+      }
+      pctx.save();
+      pctx.beginPath();
+      for (const [x, y] of insetTop) pctx.lineTo(x, y);
+      for (const [x, y] of insetBot) pctx.lineTo(x, y);
+      pctx.closePath();
+      pctx.clip();
+      for (let ty = 0; ty < th; ty += res) {
+        for (let tx = 0; tx < tw; tx += res) {
+          const u = tx / tw * 1.02 - 0.50;
+          const v = (ty / th - 0.5) * 2;
+          if (Math.abs(v) > bodyWidth(u)) continue;
+          const pi = (ty * tw + tx) * 4;
+          const r = tdata[pi], g = tdata[pi + 1], b = tdata[pi + 2];
+          const p = pt(u, v);
+          pctx.fillStyle = `rgb(${r},${g},${b})`;
+          pctx.fillRect(Math.round(p[0]), Math.round(p[1]), res, res);
+        }
+      }
+      pctx.restore();
+    }
+
     pctx.fillStyle = PAL.black;
     pctx.fillRect(Math.round(L * 0.43), Math.round(-Wd * 0.32), 3, 3);
     pctx.fillRect(Math.round(L * 0.43), Math.round(Wd * 0.17), 3, 3);
