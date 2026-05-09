@@ -93,6 +93,7 @@
     <label>movement <input id="clockMovement" type="checkbox" checked></label>
   </div>
   <label>lily pads <input id="padSlider" type="range" min="0" max="2" step="0.1" value="1"></label>
+  <label>scale <input id="scaleSlider" type="range" min="1" max="10" step="1" value="1"></label>
 </div>
 <script>
 (() => {
@@ -107,6 +108,7 @@
   const clockDateInput = document.getElementById("clockDate");
   const clockMovementInput = document.getElementById("clockMovement");
   const padSlider = document.getElementById("padSlider");
+  const scaleSlider = document.getElementById("scaleSlider");
   const ctx = canvas.getContext("2d", { alpha: false });
   const pond = document.createElement("canvas");
   const pctx = pond.getContext("2d", { alpha: false });
@@ -181,6 +183,7 @@
     clockDate: false,
     clockMovement: true,
     padScale: 1,
+    scaleOverride: 0,
     clockX: null,
     clockY: null
   };
@@ -223,6 +226,7 @@
     settings.clockDate = readBoolParam(params, "date", settings.clockDate);
     settings.clockMovement = readBoolParam(params, "movement", settings.clockMovement);
     settings.padScale = readNumberParam(params, "pads", settings.padScale, 0, 2);
+    settings.scaleOverride = readNumberParam(params, "scale", settings.scaleOverride, 0, 10);
     settings.clockX = readNumberParam(params, "clockX", settings.clockX, 0, 9999);
     settings.clockY = readNumberParam(params, "clockY", settings.clockY, 0, 9999);
 
@@ -233,6 +237,7 @@
     clockDateInput.checked = settings.clockDate;
     clockMovementInput.checked = settings.clockMovement;
     padSlider.value = String(settings.padScale);
+    scaleSlider.value = String(settings.scaleOverride === 0 ? 1 : settings.scaleOverride);
   }
 
   function writeSettingsToUrl() {
@@ -244,6 +249,7 @@
     if (settings.clockDate) params.set("date", "1");
     if (!settings.clockMovement) params.set("movement", "0");
     if (settings.padScale !== 1) params.set("pads", settings.padScale.toFixed(1));
+    if (settings.scaleOverride) params.set("scale", String(settings.scaleOverride));
     if (settings.clockX !== null) params.set("clockX", Math.round(settings.clockX));
     if (settings.clockY !== null) params.set("clockY", Math.round(settings.clockY));
     const query = params.toString();
@@ -266,7 +272,7 @@
   }
 
   function resize() {
-    scale = Math.max(3, Math.floor(Math.min(innerWidth / BASE_W, innerHeight / BASE_H)));
+    scale = settings.scaleOverride > 0 ? settings.scaleOverride : Math.max(3, Math.floor(Math.min(innerWidth / BASE_W, innerHeight / BASE_H)));
     W = Math.ceil(innerWidth / scale);
     H = Math.ceil(innerHeight / scale);
     canvas.width = Math.ceil(innerWidth);
@@ -1146,6 +1152,14 @@
 
   padSlider.addEventListener("input", () => {
     settings.padScale = Number(padSlider.value);
+    buildPads();
+    writeSettingsToUrl();
+  });
+
+  scaleSlider.addEventListener("input", () => {
+    const v = Number(scaleSlider.value);
+    settings.scaleOverride = v === 1 ? 0 : v;
+    resize();
     buildPads();
     writeSettingsToUrl();
   });
