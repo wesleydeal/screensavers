@@ -113,6 +113,92 @@
   const pond = document.createElement("canvas");
   const pctx = pond.getContext("2d", { alpha: false });
 
+  const glCanvas = document.createElement("canvas");
+  const gl = glCanvas.getContext("webgl", { alpha: false, antialias: false, preserveDrawingBuffer: true, premultipliedAlpha: false });
+  let glProg, glU, glWd;
+  if (gl) {
+    const vs = gl.createShader(gl.VERTEX_SHADER);
+    gl.shaderSource(vs, "attribute vec2 a;void main(){gl_Position=vec4(a,0,1);}");
+    gl.compileShader(vs);
+    if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) console.error("VS:", gl.getShaderInfoLog(vs));
+    const fsSrc = [
+      "precision highp float;",
+      "uniform vec2 uR;",
+      "uniform float uT[6];",
+      "uniform vec4 uD[98];",
+      "uniform int uN;",
+      "uniform vec3 uP0,uP1,uP2,uP3,uP4,uP5,uP6;",
+      "uniform vec3 uF;",
+      "float wv(float x,float y){",
+      "float l=sin(x*.02+uT[0])*.46+cos(y*.025-uT[1])*.38+sin((x-y)*.014+uT[2])*.28;",
+      "float h=sin(x*.28+y*.1+uT[3])*.28+cos(y*.25-x*.08-uT[4])*.23+sin((x+y)*.36+uT[5])*.13;",
+      "float v=l+h;",
+      "for(int i=0;i<56;i++){if(i>=uN)break;",
+      "vec4 w0=uD[i*2],w1=uD[i*2+1];",
+      "float wx=w0.x,wy=w0.y,wa=w0.z,wb=w0.w,ws=w1.x,wd=w1.y,wp=w1.z;",
+      "float dx=x-wx,dy=(y-wy)*1.55,r=wa*(18.+ws*3.),b=ws*5.5,d2=dx*dx+dy*dy;",
+      "float n=max(0.,r-b),o=r+b;",
+      "if(d2<n*n||d2>o*o)continue;",
+      "float d=sqrt(d2),li=max(0.,1.-wa*wd),f=exp(-abs(d-r)/ws)*li*li;",
+      "v+=sin((d-r)*.82+wp)*f*wb;}",
+      "return v;}",
+      "vec3 getP(float i){",
+      "if(i<.5)return uP0;if(i<1.5)return uP1;if(i<2.5)return uP2;",
+      "if(i<3.5)return uP3;if(i<4.5)return uP4;if(i<5.5)return uP5;return uP6;}",
+      "float di(float gx,float gy){",
+      "float m=mod(gx,4.),n=mod(gy,4.);",
+      "if(m<.5&&n<.5)return 0.;if(m<1.5&&n<.5)return .5;if(m<2.5&&n<.5)return .13;if(m<3.5&&n<.5)return .63;",
+      "if(m<.5&&n<1.5)return .75;if(m<1.5&&n<1.5)return .25;if(m<2.5&&n<1.5)return .88;if(m<3.5&&n<1.5)return .38;",
+      "if(m<.5&&n<2.5)return .19;if(m<1.5&&n<2.5)return .69;if(m<2.5&&n<2.5)return .06;if(m<3.5&&n<2.5)return .56;",
+      "return m<.5?.94:m<1.5?.44:m<2.5?.81:.31;}",
+      "void main(){",
+      "vec2 c=gl_FragCoord.xy;float x=c.x,y=c.y;",
+      "float gx=floor(x/2.),gy=floor(y/2.),cx=gx*2.,cy=gy*2.;",
+      "float h=wv(cx,cy),sx=wv(cx+2.,cy)-h,sy=wv(cx,cy+2.)-h;",
+      "float d=di(gx,gy)-.5;",
+      "float idx=floor((h+1.12+d*.3)*1.85);",
+      "if(sx-sy>.44)idx+=2.;if(sx+sy<-.56)idx-=1.;",
+      "idx=clamp(idx,0.,6.);vec3 col=getP(idx);",
+      "float mx=mod(x-2.,4.),my=mod(y-2.,4.);",
+      "if(my<1.){float hx=x-mx;",
+      "float hh=wv(hx,y),hr=wv(hx+2.,y),hl=wv(hx-2.,y),hd=wv(hx,y+2.),hu=wv(hx,y-2.);",
+      "float gs=(hr-hl)*.9-(hd-hu)*.5+hh*.18;",
+      "if(gs>.72&&mx<(gs>1.08?5.:3.))col=gs>1.05?uF:uP6;",
+      "else if(gs<-.92&&mx<4.)col=uP0;}",
+      "gl_FragColor=vec4(col,1.);}"
+    ].join("\n");
+    const fs = gl.createShader(gl.FRAGMENT_SHADER);
+    gl.shaderSource(fs, fsSrc);
+    gl.compileShader(fs);
+    if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) console.error("FS:", gl.getShaderInfoLog(fs));
+    glProg = gl.createProgram();
+    gl.attachShader(glProg, vs);
+    gl.attachShader(glProg, fs);
+    gl.linkProgram(glProg);
+    if (!gl.getProgramParameter(glProg, gl.LINK_STATUS)) console.error("LINK:", gl.getProgramInfoLog(glProg));
+    gl.useProgram(glProg);
+    const aLoc = gl.getAttribLocation(glProg, "a");
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(aLoc);
+    gl.vertexAttribPointer(aLoc, 2, gl.FLOAT, false, 0, 0);
+    glU = {
+      r: gl.getUniformLocation(glProg, "uR"),
+      t: gl.getUniformLocation(glProg, "uT"),
+      d: gl.getUniformLocation(glProg, "uD"),
+      n: gl.getUniformLocation(glProg, "uN"),
+      p: ["uP0","uP1","uP2","uP3","uP4","uP5","uP6"].map(n => gl.getUniformLocation(glProg, n)),
+      f: gl.getUniformLocation(glProg, "uF")
+    };
+    glWd = new Float32Array(392);
+  }
+
+  function hexRGB(hex) {
+    const v = parseInt(hex.slice(1), 16);
+    return [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255];
+  }
+
   const PAL = {
     water: ["#061923", "#08212e", "#0a2b3a", "#0f3c4c", "#165467", "#247076", "#6fb2a9"],
     foam: "#d4efe6",
@@ -138,13 +224,6 @@
 
   const BASE_W = 320;
   const BASE_H = 180;
-  const CELL = 2;
-  const DITHER = [
-    0.00, 0.50, 0.13, 0.63,
-    0.75, 0.25, 0.88, 0.38,
-    0.19, 0.69, 0.06, 0.56,
-    0.94, 0.44, 0.81, 0.31
-  ];
   let W = BASE_W;
   let H = BASE_H;
   let scale = 4;
@@ -159,23 +238,6 @@
   let controlsTimer = 0;
   let clockSpot = null;
   let clockDragging = false;
-  let cols = 0;
-  let rows = 0;
-  let field = new Float32Array(0);
-  let waterImg;
-  let waterBuf;
-  function hexToU32(hex) {
-    const v = parseInt(hex.slice(1), 16);
-    return 0xFF000000 | ((v & 255) << 16) | (((v >> 8) & 255) << 8) | ((v >> 16) & 255);
-  }
-  const waterU32 = PAL.water.map(hexToU32);
-  const foamU32 = hexToU32(PAL.foam);
-  let wt1 = 0;
-  let wt2 = 0;
-  let wt3 = 0;
-  let wt4 = 0;
-  let wt5 = 0;
-  let wt6 = 0;
 
   const fish = [];
   const fishDraw = [];
@@ -287,11 +349,7 @@
     canvas.height = Math.ceil(innerHeight);
     pond.width = W;
     pond.height = H;
-    cols = Math.ceil(W / CELL) + 2;
-    rows = Math.ceil(H / CELL) + 2;
-    field = new Float32Array(cols * rows);
-    waterImg = pctx.createImageData(W, H);
-    waterBuf = new Uint32Array(waterImg.data.buffer);
+    if (gl) { glCanvas.width = W; glCanvas.height = H; }
     clockSpot = null;
   }
 
@@ -300,119 +358,27 @@
     if (waves.length > 56) waves.shift();
   }
 
-  function waveAt(x, y) {
-    const low =
-      Math.sin(x * 0.020 + wt1) * 0.46 +
-      Math.cos(y * 0.025 - wt2) * 0.38 +
-      Math.sin((x - y) * 0.014 + wt3) * 0.28;
-    const high =
-      Math.sin(x * 0.28 + y * 0.10 + wt4) * 0.28 +
-      Math.cos(y * 0.25 - x * 0.08 - wt5) * 0.23 +
-      Math.sin((x + y) * 0.36 + wt6) * 0.13;
-
-    let h = low + high;
-    for (const w of waves) {
-      const dx = x - w.x;
-      const dy = (y - w.y) * 1.55;
-      const ring = w.age * (18 + w.span * 3);
-      const band = w.span * 5.5;
-      const d2 = dx * dx + dy * dy;
-      const inner = Math.max(0, ring - band);
-      const outer = ring + band;
-      if (d2 < inner * inner || d2 > outer * outer) continue;
-      const d = Math.sqrt(d2);
-      const life = Math.max(0, 1 - w.age * w.decay);
-      const fall = Math.exp(-Math.abs(d - ring) / w.span) * life * life;
-      h += Math.sin((d - ring) * 0.82 + w.phase) * fall * w.amp;
-    }
-    return h;
-  }
-
-  function prepareWaterField() {
-    wt1 = t * 0.46;
-    wt2 = t * 0.39;
-    wt3 = t * 0.24;
-    wt4 = t * 2.9;
-    wt5 = t * 2.35;
-    wt6 = t * 3.3;
-    let i = 0;
-    for (let gy = 0; gy < rows; gy++) {
-      const y = gy * CELL;
-      for (let gx = 0; gx < cols; gx++) field[i++] = waveAt(gx * CELL, y);
-    }
-  }
-
-  function fieldAt(gx, gy) {
-    return field[clamp(gy, 0, rows - 1) * cols + clamp(gx, 0, cols - 1)];
-  }
-
   function drawWater() {
-    prepareWaterField();
-    const d = waterBuf;
-    d.fill(waterU32[1]);
-
-    for (let gy = 0, y = 0; y < H; gy++, y += CELL) {
-      for (let gx = 0, x = 0; x < W; gx++, x += CELL) {
-        const h = fieldAt(gx, gy);
-        const sx = fieldAt(gx + 1, gy) - h;
-        const sy = fieldAt(gx, gy + 1) - h;
-        const dither = DITHER[((x >> 1) & 3) + (((y >> 1) & 3) << 2)] - 0.5;
-        let idx = Math.floor((h + 1.12 + dither * 0.30) * 1.85);
-        if (sx - sy > 0.44) idx += 2;
-        if (sx + sy < -0.56) idx -= 1;
-        if (idx < 0) idx = 0; else if (idx > 6) idx = 6;
-        const c = waterU32[idx];
-        const off = y * W + x;
-        d[off] = c;
-        if (x + 1 < W) d[off + 1] = c;
-        if (y + 1 < H) {
-          const off2 = off + W;
-          d[off2] = c;
-          if (x + 1 < W) d[off2 + 1] = c;
-        }
-      }
+    if (!gl) return;
+    gl.viewport(0, 0, W, H);
+    gl.useProgram(glProg);
+    gl.uniform2f(glU.r, W, H);
+    gl.uniform1fv(glU.t, [t*.46,t*.39,t*.24,t*2.9,t*2.35,t*3.3]);
+    const wc = Math.min(waves.length, 56);
+    for (let i = 0; i < wc; i++) {
+      const j = i * 8;
+      glWd[j] = waves[i].x; glWd[j + 1] = waves[i].y;
+      glWd[j + 2] = waves[i].age; glWd[j + 3] = waves[i].amp;
+      glWd[j + 4] = waves[i].span; glWd[j + 5] = waves[i].decay;
+      glWd[j + 6] = waves[i].phase; glWd[j + 7] = 0;
     }
-
-    for (let gy = 1, y = CELL; y < H; gy += 2, y += CELL * 2) {
-      for (let gx = 1, x = CELL; x < W; gx += 2, x += CELL * 2) {
-        const h = fieldAt(gx, gy);
-        const sx = fieldAt(gx + 1, gy) - fieldAt(gx - 1, gy);
-        const sy = fieldAt(gx, gy + 1) - fieldAt(gx, gy - 1);
-        const glint = sx * 0.9 - sy * 0.5 + h * 0.18;
-        if (glint > 0.72) {
-          const c = glint > 1.05 ? foamU32 : waterU32[6];
-          const len = glint > 1.08 ? 5 : 3;
-          const off = y * W + x;
-          for (let dx = 0; dx < len && x + dx < W; dx++) d[off + dx] = c;
-        } else if (glint < -0.92) {
-          const c = waterU32[0];
-          const off = y * W + x;
-          for (let dx = 0; dx < 4 && x + dx < W; dx++) d[off + dx] = c;
-        }
-      }
-    }
-
-    pctx.putImageData(waterImg, 0, 0);
+    gl.uniform4fv(glU.d, glWd);
+    gl.uniform1i(glU.n, wc);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    pctx.drawImage(glCanvas, 0, 0);
   }
 
-  function drawWaterVeil() {
-    pctx.globalAlpha = 0.24;
-    pctx.fillStyle = PAL.water[3];
-    pctx.fillRect(0, 0, W, H);
-    pctx.globalAlpha = 1;
-
-    for (let gy = 1, y = CELL; y < H; gy += 3, y += CELL * 3) {
-      for (let gx = 1, x = CELL; x < W; gx += 4, x += CELL * 4) {
-        const h = fieldAt(gx, gy);
-        const sx = fieldAt(gx + 1, gy) - fieldAt(gx - 1, gy);
-        const sy = fieldAt(gx, gy + 1) - fieldAt(gx, gy - 1);
-        if (sx * 0.8 - sy * 0.4 + h * 0.12 > 0.82) {
-          pctx.fillStyle = PAL.water[6];
-          pctx.fillRect(x, y, 4, 1);
-        }
-      }
-    }
-  }
+  function drawWaterVeil() {}
 
   function resetFish(k, i, fromEdge) {
     const schemes = [
@@ -1110,6 +1076,11 @@
   }
 
   loadSettingsFromUrl();
+  if (gl) {
+    gl.useProgram(glProg);
+    for (let i = 0; i < 7; i++) gl.uniform3fv(glU.p[i], hexRGB(PAL.water[i]));
+    gl.uniform3fv(glU.f, hexRGB(PAL.foam));
+  }
   resize();
   buildPads();
   targetFish = 6;
