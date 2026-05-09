@@ -409,29 +409,17 @@
   }
 
   function findClockSpot() {
-    const spots = [
-      { x: W - 48, y: 28 },
-      { x: 48, y: 28 },
-      { x: W - 48, y: H - 30 },
-      { x: 48, y: H - 30 },
-      { x: W * 0.5, y: 28 },
-      { x: W * 0.5, y: H - 30 }
-    ];
-    let best = spots[0];
-    let bestScore = -Infinity;
-    for (const s of spots) {
-      let score = Math.min(s.x, W - s.x) * 0.2 + Math.min(s.y, H - s.y) * 0.2;
-      for (const p of pads) {
-        const dx = s.x - p.x;
-        const dy = s.y - p.y;
-        score += Math.sqrt(dx * dx + dy * dy) - padRadius(p) * 1.8;
-      }
-      if (score > bestScore) {
-        best = s;
-        bestScore = score;
-      }
-    }
-    return { x: best.x, y: best.y, vx: 0, vy: 0, bob: rand(0, Math.PI * 2) };
+    return { x: W * 0.5, y: H * 0.5, vx: 0, vy: 0, bob: rand(0, Math.PI * 2) };
+  }
+
+  function clockBounds() {
+    const size = Math.round(20 * settings.clockScale);
+    const width = (settings.clockSeconds ? 74 : 54) * settings.clockScale;
+    const height = settings.clockDate ? size * 1.75 : size * 0.8;
+    return {
+      x: Math.ceil(width * 0.5 + 4),
+      y: Math.ceil(height * 0.5 + 4)
+    };
   }
 
   function buildPads() {
@@ -775,8 +763,9 @@
       clockSpot.y += clockSpot.vy;
       clockSpot.vx *= Math.pow(0.91, dt * 60);
       clockSpot.vy *= Math.pow(0.91, dt * 60);
-      clockSpot.x = clamp(clockSpot.x, 32, W - 32);
-      clockSpot.y = clamp(clockSpot.y, 18, H - 18);
+      const bounds = clockBounds();
+      clockSpot.x = clamp(clockSpot.x, bounds.x, W - bounds.x);
+      clockSpot.y = clamp(clockSpot.y, bounds.y, H - bounds.y);
     }
   }
 
@@ -871,7 +860,7 @@
     const dateText = `${yyyy}-${mm}-${dd}`;
     const size = Math.round(20 * settings.clockScale);
     const dateSize = Math.max(9, Math.round(size * 0.52));
-    const gap = Math.max(8, Math.round(size * 0.55));
+    const gap = Math.max(11, Math.round(size * 0.68));
     pctx.save();
     pctx.textAlign = "center";
     pctx.textBaseline = "middle";
