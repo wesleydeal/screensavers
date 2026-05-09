@@ -385,6 +385,7 @@
           const off = y * W + x;
           for (let dx = 0; dx < len && x + dx < W; dx++) d[off + dx] = c;
         } else if (glint < -0.92) {
+          const c = waterU32[0];
           const off = y * W + x;
           for (let dx = 0; dx < 4 && x + dx < W; dx++) d[off + dx] = c;
         }
